@@ -162,9 +162,13 @@ const ADAPT = {
     }
     if (!llm) throw err;
     return { ctx, feat: {}, close() { try { llm.close(); } catch {} },
-      gen: (msgs, o) => new Promise((res, rej) => { let out = '';
-        try { const p = llm.generateResponse(toGemma(msgs), (part, done) => { out += part; o.onToken && o.onToken(out); if (done) res(out); });
-              if (p && typeof p.then === 'function') p.then(() => res(out), rej); } catch (e) { rej(e); } }) };
+      gen: (msgs, o) => new Promise((res, rej) => { let out = '', timer = 0;
+        const stop = () => { try { llm.cancelProcessing(); } catch (e) {} timer = setTimeout(() => res(out), 3000); };      // Stop button: keep what was written
+        const end = (f, v) => { clearTimeout(timer); o.signal && o.signal.removeEventListener('abort', stop); f(v); };
+        try { try { llm.clearCancelSignals(); } catch (e) {}
+              o.signal && o.signal.addEventListener('abort', stop, { once: true });
+              const p = llm.generateResponse(toGemma(msgs), (part, done) => { out += part; o.onToken && o.onToken(out); if (done) end(res, out); });
+              if (p && typeof p.then === 'function') p.then(() => end(res, out), e => end(rej, e)); } catch (e) { end(rej, e); } }) };
   },
   async wllama(src, m, opt) {
     const base = CDN + '@wllama/wllama' + VER.wllama + '/esm/';
