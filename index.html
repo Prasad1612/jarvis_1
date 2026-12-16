@@ -15959,7 +15959,8 @@ const MCP = (() => {
   const nEnt = a => { a = String(a || '').toLowerCase().trim(); return ENT[a] ? a : entOf(a, false) || TAB_ENT[activeTab()] || 'task'; };
   const sum = (a, f) => a.reduce((s, x) => s + (+f(x) || 0), 0);
   /* ---- MCP settings (saved on this device): master switch, per-tool switches, per-tab sharing ---- */
-  const P = () => { try { return JSON.parse(LS('mcp') || '{}') || {}; } catch (e) { return {}; } };
+  const REC = { add: 'create_record', edit: 'update_record', copy: 'copy_record', delete: 'delete_record', complete: 'complete_record' };   // permission switch for each kind of change
+  const P = () => { try { const p = JSON.parse(LS('mcp') || '{}') || {}, t = p.tools; if (t) Object.keys(REC).forEach(k => { const old = 'propose_' + k; if (old in t) { t[REC[k]] = t[old]; delete t[old]; } }); return p; } catch (e) { return {}; } };   // keeps switches saved under the old propose_ names
   const savePerm = p => SS('mcp', JSON.stringify(p));
   const master = () => P().master !== false;
   const toolOn = n => master() && (P().tools || {})[n] !== false;
@@ -15998,11 +15999,11 @@ const MCP = (() => {
       ({ q }) => { const g = guideFor(String(q || ''), 1)[0]; return g ? `[${g.n}] ${g.a} ${appDetail(g.t, q)}` : 'No guide entry found. Try tab_info.'; }),
     facts: mk('read', '🧠', 'Things you asked me to remember', '{}', 'your "remember …" notes', 'what do you remember about me?', {}, () => (mem.facts || []).slice(-8).map(f => '- ' + (f.t || f)).join('\n') || '(nothing remembered)'),
     open_tab: mk('nav', '🚪', 'Open a tab for you', '{"tab":"money"}', 'nothing (only changes the screen)', 'open the money tab', null, ({ tab }) => { const t = nTab(tab); switchTab(t); return 'Opened the ' + tabLabel(t) + ' tab.'; }),
-    propose_add: mk('act', '➕', 'Propose creating an item (plan card, you approve)', '', 'the form fields of that item', 'add task buy milk tomorrow 6 pm', null, NOACT),
-    propose_edit: mk('act', '✏️', 'Propose changing an item (plan card, you approve)', '', 'the item you name', 'change task gym time to 7 pm', null, NOACT),
-    propose_copy: mk('act', '📋', 'Propose duplicating an item (you approve)', '', 'the item you name', 'copy trade TCS', null, NOACT),
-    propose_delete: mk('act', '🗑️', 'Propose deleting an item (asks you first)', '', 'the item you name', 'delete habit reading', null, NOACT),
-    propose_complete: mk('act', '✅', 'Propose marking an item done (you approve)', '', 'the item you name', 'mark task gym done', null, NOACT)
+    create_record: mk('act', '➕', 'Propose creating an item (plan card, you approve)', '', 'the form fields of that item', 'add task buy milk tomorrow 6 pm', null, NOACT),
+    update_record: mk('act', '✏️', 'Propose changing an item (plan card, you approve)', '', 'the item you name', 'change task gym time to 7 pm', null, NOACT),
+    copy_record: mk('act', '📋', 'Propose duplicating an item (you approve)', '', 'the item you name', 'copy trade TCS', null, NOACT),
+    delete_record: mk('act', '🗑️', 'Propose deleting an item (asks you first)', '', 'the item you name', 'delete habit reading', null, NOACT),
+    complete_record: mk('act', '✅', 'Propose marking an item done (you approve)', '', 'the item you name', 'mark task gym done', null, NOACT)
   };
   function weekReview() {
     const d1 = addDays(0), f1 = addDays(-6), d0 = addDays(-7), f0 = addDays(-13), inR = (d, a, b) => typeof d === 'string' && d.slice(0, 10) >= a && d.slice(0, 10) <= b;
@@ -16126,7 +16127,7 @@ const MCP = (() => {
     if (!ek || !ENT[ek]) return brainAct(text);
     const E = ENT[ek], A = /\b(copy|duplicate|clone)\b/i.test(text) ? 'copy' : /\b(delete|remove|erase)\b/i.test(text) ? 'delete' : /\b(mark|complete|finish|tick)\b/i.test(text) ? 'complete' : /\b(edit|change|update|modify|rename|set|move)\b/i.test(text) ? 'edit' : 'add', js = fmtMode() === 'json';
     const vl0 = { add: 'Create', edit: 'Change', delete: 'Delete', copy: 'Copy', complete: 'Mark done' }[A];
-    if (!toolOn('propose_' + A)) { chips(`🔒 The AI is not allowed to ${vl0.toLowerCase()} items (tool propose_${A} is off). Turn it on in 🔧 MCP settings, or type the command yourself, for example "${A} ${E.n} …".`, [{ label: '🔧 Open MCP settings', fn: () => openMcp() }]); return true; }
+    if (!toolOn(REC[A])) { chips(`🔒 The AI is not allowed to ${vl0.toLowerCase()} items (tool ${REC[A]} is off). Turn it on in 🔧 MCP settings, or type the command yourself, for example "${A} ${E.n} …".`, [{ label: '🔧 Open MCP settings', fn: () => openMcp() }]); return true; }
     const mode = cfg.mode || 'normal', fillAll = mode !== 'quick';
     const PL = { quick: { tk: 110, temp: .1, say: 'MODE QUICK: be minimal and literal. Fill ONLY the fields the user clearly said. Leave every other optional field out. Write nothing extra.' },
       normal: { tk: 220, temp: .3, say: 'MODE NORMAL: fill what the user said, plus the obvious optional fields (category from the allowed/usual values, a short note, a sensible target or time) when they clearly fit.' },
@@ -17405,9 +17406,6 @@ function buildMcpServers(body, rebuild) {
 /* ═══════════════ PHASE 2 tool names + PHASE 4 MULTI-AGENT (Master agent + sub agents you create, save, switch on / off) ═══════════════ */
 function registerPhase2() {            // friendly names on top of the checked tools; every change still needs your approval
   const T = MCP.tools, rd = (n, a) => MCP.run(n, a);
-  const act = async s => { try { const ok = await MCP.act(s); return ok ? 'A plan card was shown to the user. Nothing is saved until the user approves it.' : 'Could not build a plan from that. Ask the user for the missing details.'; } catch (e) { return 'Tool error: ' + String(e.message || e); } };
-  const kv = f => Object.entries(f || {}).map(([k, v]) => k + ': ' + v).join(', ');
-  T.get_data = { g: 'read', app: true, ic: '🗄', d: 'Get saved records of one kind (task, money, trade, goal, strategy, diary…), newest first, with optional text filter', a: ' {"entity":"trade","query":"optional"}', rd: 'your saved records of that kind (only shared tabs)', ex: 'show my last trades', def: { entity: 'trade' }, run: a => rd('records', a) };
   T.search_data = { g: 'read', app: true, ic: '🔍', d: 'Search all shared tabs for a word, or find notes by meaning', a: ' {"query":"stop loss"}', rd: 'matching items in shared tabs', ex: 'find anything about stop loss', def: { query: 'risk' }, run: async a => { const q = String(a && (a.query || a.q) || ''); return (await rd('search', { q })) + '\n' + (await rd('recall', { query: q })); } };
   T.generate_report = { g: 'read', app: true, ic: '📑', d: 'Build a report: weekly, trading, money, goals, mentor or full', a: ' {"kind":"weekly|trading|money|goals|mentor|full"}', rd: 'summaries of shared tabs', ex: 'make my weekly report', def: { kind: 'weekly' },
     run: async a => { const k = String(a && a.kind || 'weekly').toLowerCase(), parts = [];
@@ -17416,9 +17414,6 @@ function registerPhase2() {            // friendly names on top of the checked t
       if (/money|finance|full/.test(k)) await add('Money', 'summary', { tab: 'money' }); if (/goal|full|mentor/.test(k)) await add('Goals', 'summary', { tab: 'goals' });
       if (/mentor|full/.test(k)) { await add('Psychology', 'summary', { tab: 'psychology' }); await add('Habits', 'summary', { tab: 'habits' }); }
       return parts.join('\n\n') || 'Choose kind: weekly, trading, money, goals, mentor or full.'; } };
-  T.create_record = { g: 'act', app: true, ic: '➕', d: 'Propose a new record (plan card, user approves)', a: ' {"entity":"trade","title":"…","fields":{}}', rd: 'form fields of that kind', ex: 'add task buy milk', def: null, run: a => act('add ' + (a.entity || '') + ' ' + (a.title || '') + ' ' + kv(a.fields)) };
-  T.update_record = { g: 'act', app: true, ic: '✏️', d: 'Propose a change to a record (plan card, user approves)', a: ' {"entity":"task","target":"name","fields":{}}', rd: 'the record you name', ex: 'change task gym time to 7 pm', def: null, run: a => act('change ' + (a.entity || '') + ' ' + (a.target || '') + ' ' + Object.entries(a.fields || {}).map(([k, v]) => k + ' to ' + v).join(' and ')) };
-  T.delete_record = { g: 'act', app: true, ic: '🗑️', d: 'Propose deleting a record (asks the user first)', a: ' {"entity":"habit","target":"name"}', rd: 'the record you name', ex: 'delete habit reading', def: null, run: a => act('delete ' + (a.entity || '') + ' ' + (a.target || '')) };
 }
 
 const AGK = 'll_ai_agents';
@@ -17449,7 +17444,7 @@ function agPick(q, K) {                // the master chooses sub agents: @mentio
   return { list: sc.filter(x => x.s >= 3).sort((x, y) => y.s - x.s).slice(0, isTiny() ? 2 : 3).map(x => x.a), forced: false, why: sc.slice().sort((x, y) => y.s - x.s).map(x => x.a.name + ' = score ' + x.s) };
 }
 function agData(a, q, wide) {                // each sub agent reads ONLY its own tabs and tools (and the 🔧 MCP sharing switches still apply)
-  const out = [], base = (a.tools && a.tools.length ? a.tools : ['summary']), tools = (wide ? [...new Set([...base, 'summary', 'records', 'search'])] : base).filter(n => MCP.tools[n] && MCP.tools[n].g === 'read' && MCP.toolOn(n)), tabs = a.tabs || [], lim = Math.round((isTiny() ? 450 : 700) * (wide ? 1.6 : 1));
+  const out = [], base = (a.tools && a.tools.length ? a.tools : ['summary']).map(n => n === 'get_data' ? 'records' : n), tools = (wide ? [...new Set([...base, 'summary', 'records', 'search'])] : base).filter(n => MCP.tools[n] && MCP.tools[n].g === 'read' && MCP.toolOn(n)), tabs = a.tabs || [], lim = Math.round((isTiny() ? 450 : 700) * (wide ? 1.6 : 1));
   const run = (n, x) => { try { const r = MCP.run(n, x); return Promise.resolve(r); } catch (e) { return Promise.resolve(''); } };
   const jobs = []; tools.forEach(n => { if (n === 'summary') tabs.forEach(t => jobs.push(run(n, { tab: t }))); else if (n === 'records') tabs.forEach(t => { const e = TAB_ENT[t]; if (e) jobs.push(run(n, { entity: e })); }); else if (n === 'search') jobs.push(run(n, { q: skWords(q).slice(0, 2).join(' ') || 'a' })); else if (n === 'recall') jobs.push(run(n, { query: q })); else jobs.push(run(n, {})); });
   return Promise.all(jobs).then(r => r.map(x => String(x || '').trim()).filter(x => x && !/^BLOCKED|^TOOL OFF/.test(x)).map(x => x.slice(0, lim)).join('\n---\n').slice(0, lim * 2));
