@@ -4730,7 +4730,7 @@ body.ll-kb #llAi .llai-in{padding:6px 10px 8px}
   </div>
 
   <!-- Today Quick View -->
-  <div id="todayMarketPlan" style="margin-bottom:16px;"></div>
+  <div id="mpTodayQuickView" style="margin-bottom:16px;"></div>
 
   <div id="marketPlanList"></div>
 </div>
@@ -6614,6 +6614,7 @@ function bmApplyYear(fromHere) {
   bmRender(); showToast((fromHere ? 'Applied to rest of ' : 'Applied to all months of ') + y + ' — press Save');
 }
 function saveBudgets() {
+  if (typeof bm === 'undefined' || !bm) return;   // guard: double-click / modal not open
   bmCapture();
   const P = DB.getObj('moneyBudgetPlans', {}); let n = 0;
   Object.keys(bm.draft).forEach(k => { const d = bm.draft[k]; if (d === null) { if (k in P) { delete P[k]; n++; } } else { P[k] = d; n++; } });
@@ -7051,6 +7052,12 @@ function resetStrategyRulesForToday(stratId) {
 }
 
 // ══════ MARKET PRE-PLAN MODULE ══════
+// Pre-Trade Checklist modal: "All Clear" button -> close the checklist and open the trade form
+function proceedAfterChecklist() {
+  closeModal('strategyRulesModal');
+  if (typeof openAddTrade === 'function') openAddTrade();
+  else openModal('tradeModal');
+}
 function saveTrendRules() {
   const rules = {
     bullish: document.getElementById('trend-rules-bullish').value.trim(),
@@ -7968,8 +7975,8 @@ const BK_MODULES = [
   { id:'settings',label:'⚙️ Profile & Settings',  obj:['profile','moneyBudgets','moneyBudgetPlans','customCats'], glb:true, dated:false },
   { id:'reviews', label:'🗓️ Reviews (week / month / year)', arr:['reviews'], dated:false },
   { id:'log',     label:'🕘 Activity log',        arr:['actlog'], dated:false },
-  { id:'ai',      label:'🤖 AI: last 3 chats, agent memory, skills & settings', ai:true, dated:false },
-  { id:'uiprefs', label:'🎛️ Layout & view preferences (tabs, sub-tabs, colours)', prefs:true, dated:false },
+  { id:'ai',      label:'🤖 AI: last 3 chats, agent memory, skills, MCP servers & AI settings', ai:true, dated:false },
+  { id:'uiprefs', label:'🎛️ Layout, pet & view preferences (tabs, sub-tabs, colours, pet settings)', prefs:true, dated:false },
 ];
 function bkYearOf(item) { return (item && typeof item.date === 'string') ? item.date.slice(0,4) : null; }
 function bkAvailableYears() {
@@ -8067,7 +8074,7 @@ function importBackup(e) {
         BK_OBJ.forEach(k => { if (data[k] && typeof data[k] === 'object') DB.set(k, data[k]); });
         BK_GLB.forEach(k => { if (data[k] != null) localStorage.setItem(k, data[k]); });
         if (data.lifeos_stickynotes) localStorage.setItem('lifeos_stickynotes', JSON.stringify(data.lifeos_stickynotes));
-        { const cur = X.collect(true), m = X.merge(data, cur); X.apply(Object.assign({}, data, ['aiChats','aiMemory','aiSkills'].reduce((o, k) => { if (Array.isArray(data[k])) o[k] = m[k]; return o; }, {}))); }
+        { const cur = X.collect(true), m = X.merge(data, cur); X.apply(Object.assign({}, data, ['aiChats','aiMemory','aiSkills','mcpServers'].reduce((o, k) => { if (Array.isArray(data[k])) o[k] = m[k]; return o; }, {}))); }
         showToast('Partial backup merged!');
       } else {
         if (!confirm('This will overwrite all current data. Continue?')) return;
@@ -12949,25 +12956,29 @@ const SYNC_GLB = ['lifeos_global_trading_mode','lifeos_loss_threshold','lifeos_t
    One registry used by BOTH the Google-Sheet sync and the JSON backup, so the two can never drift apart.
    Never leaves this device: API keys, tokens, server URLs and the model file handle (X.secret). */
 const X = {
-  arrays: { aiChats: 'll_ai_conv', aiMemory: 'll_ai_mem', aiSkills: 'll_ai_skills' },
-  prefs: ['llai_sched','lo_md_cfg','llai_colors','ll_tab_order','ll_tab_hidden','lo_ui_warn_hidden','lo_ui_alerts_hidden','lo_ui_loglimit','lo_ui_logfilters_hidden','lo_ui_calheat','motChipsHidden','llb_aif','lifeos_sticky_tilt','lifeos_sticky_curve','lifeos_habit_viz'],   // synced + backed up
-  device: ['lo_notif','lifeos_market_sub','lo_an_sub','lo_rv_per','lifeos_an_mode','lifeos_an_heat','lifeos_ax_score','lifeos_sw_chart_mode','lifeos_an_view'],                                                                   // backed up only (per-device view state)
+  arrays: { aiChats: 'll_ai_conv', aiMemory: 'll_ai_mem', aiSkills: 'll_ai_skills', mcpServers: 'll_mcp_srv' },
+  aiDeviceOnly: ['eng2','bat','batlow','batsec','mtp','vframes'],   // AI hardware/engine choices: backed up, but a Sheet sync from another device never overwrites them
+  prefs: ['llai_sched','lo_md_cfg','llai_colors','ll_tab_order','ll_tab_hidden','lo_ui_warn_hidden','lo_ui_alerts_hidden','lo_ui_loglimit','lo_ui_logfilters_hidden','lo_ui_calheat','motChipsHidden','llb_aif','lifeos_sticky_tilt','lifeos_sticky_curve','lifeos_habit_viz','llpet_cfg','lifeos_an_fs','lifeos_an_op','lifeos_mp_auto','lifeos_wl_inc'],   // synced + backed up (llpet_cfg = pet settings)
+  device: ['lo_notif','lifeos_market_sub','lo_an_sub','lo_rv_per','lifeos_an_mode','lifeos_an_heat','lifeos_ax_score','lifeos_sw_chart_mode','lifeos_an_view','lifeos_mp_scope','lifeos_wl_scope','lifeos_ml_g','lifeos_ml_t','lo_bv_open','lo_bv_type','lo_bv_view','llai_seth','llai_sw'],                                                                   // backed up only (per-device view state)
   secret: ['tok','gkey','surl','curl','saved','model'],
   applying: false, t: null,
   rd(k, d) { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? d : v; } catch (e) { return d; } },
   wr(k, v) { try { localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v)); } catch (e) {} },
-  aiSettings() { const o = {}; LSX.keys().forEach(k => { if (k.startsWith('ll_ai_') && !this.secret.includes(k.slice(6)) && !Object.values(this.arrays).includes(k) && k !== 'll_ai_cur') o[k.slice(6)] = localStorage.getItem(k); }); return o; },
+  aiSettings() { const o = {}; LSX.keys().slice().sort().forEach(k => { if (k.startsWith('ll_ai_') && !this.secret.includes(k.slice(6)) && !Object.values(this.arrays).includes(k) && k !== 'll_ai_cur') o[k.slice(6)] = localStorage.getItem(k); }); return o; },
   collect(full) {                                   // full = backup (untrimmed) · otherwise Sheet copy (chat text trimmed to stay under the 50k cell limit)
     const cut = c => full ? c : Object.assign({}, c, { msgs: (c.msgs || []).slice(-40).map(m => Object.assign({}, m, { t: String(m.t || '').slice(0, 600) })) });
     const conv = this.rd('ll_ai_conv', []), mem = this.rd('ll_ai_mem', []), sk = this.rd('ll_ai_skills', []), pr = {};
     this.prefs.forEach(k => { const v = localStorage.getItem(k); if (v != null) pr[k] = v; });
+    const mcp = this.rd('ll_mcp_srv', []);
     return { aiChats: (Array.isArray(conv) ? conv : []).filter(c => c && c.id).slice(0, 3).map(cut),
+      mcpServers: (Array.isArray(mcp) ? mcp : []).filter(s => s && typeof s === 'object').map(s => { const c = Object.assign({}, s); delete c.token; if (c.id == null) c.id = c.name || c.url; return c; }),   // bearer tokens never leave this device
+      aiSettings: this.aiSettings(),
       aiMemory: (Array.isArray(mem) ? mem : []).filter(e => e && e.k).map(e => Object.assign({ id: e.k }, e)),
       aiSkills: (Array.isArray(sk) ? sk : []).filter(x => x && x.id), uiPrefs: pr };
   },
   pack(kind) {                                      // JSON-backup modules
     const c = this.collect(true);
-    if (kind === 'ai') return { aiChats: c.aiChats, aiMemory: c.aiMemory, aiSkills: c.aiSkills, aiSettings: this.aiSettings() };
+    if (kind === 'ai') return { aiChats: c.aiChats, aiMemory: c.aiMemory, aiSkills: c.aiSkills, mcpServers: c.mcpServers, aiSettings: c.aiSettings };
     const dv = {}; this.device.forEach(k => { const v = localStorage.getItem(k); if (v != null) dv[k] = v; });
     return { uiPrefs: c.uiPrefs, devicePrefs: dv };
   },
@@ -12977,16 +12988,21 @@ const X = {
     const sc = e => (e.ok || 0) * 2 - (e.cancel || 0) - (e.fail || 0) * 2;
     return { aiChats: byId(r.aiChats, l.aiChats, (x, e) => String(x.end || x.start || '') >= String(e.end || e.start || '')).sort((a, b) => String(b.start).localeCompare(String(a.start))).slice(0, 3),
       aiMemory: byId(r.aiMemory, l.aiMemory, (x, e) => (x.t || 0) >= (e.t || 0)).sort((a, b) => (sc(b) + (b.t || 0) / 1e13) - (sc(a) + (a.t || 0) / 1e13)).slice(0, 150),
-      aiSkills: byId(r.aiSkills, l.aiSkills, () => true), uiPrefs: Object.assign({}, r.uiPrefs, l.uiPrefs) };
+      aiSkills: byId(r.aiSkills, l.aiSkills, () => true), mcpServers: byId(r.mcpServers, l.mcpServers, () => true),
+      aiSettings: Object.assign({}, r.aiSettings, l.aiSettings), uiPrefs: Object.assign({}, r.uiPrefs, l.uiPrefs) };
   },
-  apply(d) {                                        // only keys present in `d` are touched (old payloads never wipe local AI data)
+  apply(d, fromSync) {                              // only keys present in `d` are touched (old payloads never wipe local AI data)
     this.applying = true;
     try {
       if (Array.isArray(d.aiChats)) this.wr('ll_ai_conv', d.aiChats.slice(0, 3));
       if (Array.isArray(d.aiMemory)) this.wr('ll_ai_mem', d.aiMemory);
       if (Array.isArray(d.aiSkills) && d.aiSkills.length) this.wr('ll_ai_skills', d.aiSkills);
+      if (Array.isArray(d.mcpServers) && d.mcpServers.length) {        // keep this device's own bearer tokens (matched by id)
+        const tk = new Map(); (this.rd('ll_mcp_srv', []) || []).forEach(s => { if (s && s.token) tk.set(s.id != null ? s.id : (s.name || s.url), s.token); });
+        this.wr('ll_mcp_srv', d.mcpServers.map(s => { const t = tk.get(s.id != null ? s.id : (s.name || s.url)); return t ? Object.assign({}, s, { token: t }) : s; }));
+      }
       [d.uiPrefs, d.devicePrefs].forEach(o => { if (o && typeof o === 'object') Object.keys(o).forEach(k => { if (this.prefs.includes(k) || this.device.includes(k)) this.wr(k, String(o[k])); }); });
-      if (d.aiSettings && typeof d.aiSettings === 'object') Object.keys(d.aiSettings).forEach(k => { if (!this.secret.includes(k) && d.aiSettings[k] != null) this.wr('ll_ai_' + k, String(d.aiSettings[k])); });
+      if (d.aiSettings && typeof d.aiSettings === 'object') Object.keys(d.aiSettings).forEach(k => { if (!this.secret.includes(k) && !(fromSync && this.aiDeviceOnly.includes(k)) && d.aiSettings[k] != null) this.wr('ll_ai_' + k, String(d.aiSettings[k])); });
     } finally { this.applying = false; }
     this.stamp();
   },
@@ -12997,7 +13013,7 @@ const X = {
     try { const h = this.hash(), last = localStorage.getItem('losync_xsig'); if (h === last) return;
       localStorage.setItem('losync_xsig', h); if (window.syncMarkDirty && (last !== null || this.has())) syncMarkDirty(); } catch (e) {}
   },
-  has() { const c = this.collect(false); return !!(c.aiChats.length || c.aiMemory.length || Object.keys(c.uiPrefs).length); },
+  has() { const c = this.collect(false); return !!(c.aiChats.length || c.aiMemory.length || c.mcpServers.length || Object.keys(c.uiPrefs).length); },
   soon() { clearTimeout(this.t); this.t = setTimeout(() => this.probe(), 1500); },
 };
 addEventListener('pagehide', () => X.probe()); document.addEventListener('visibilitychange', () => { if (document.hidden) X.probe(); });
@@ -13021,7 +13037,7 @@ function syncApply(d) {
   SYNC_OBJ.forEach(k => { if (d[k] && typeof d[k] === 'object') localStorage.setItem('lifeos2_' + k, JSON.stringify(d[k])); });
   SYNC_GLB.forEach(k => { if (d[k] != null) localStorage.setItem(k, d[k]); });
   if (d.lifeos_stickynotes) localStorage.setItem('lifeos_stickynotes', JSON.stringify(d.lifeos_stickynotes));
-  X.apply(d);
+  X.apply(d, true);
 }
 // number of real records (ignores default reminders)
 function syncLocalCount() {
@@ -13039,7 +13055,7 @@ function syncPrepare(d) {
     SYNC_OBJ.forEach(k => { if (!d[k]) d[k] = local[k]; });
     SYNC_GLB.forEach(k => { if (d[k] == null) d[k] = local[k]; });
     if (!d.lifeos_stickynotes) d.lifeos_stickynotes = local.lifeos_stickynotes;
-    ['aiChats', 'aiMemory', 'aiSkills'].forEach(k => { if (!Array.isArray(d[k]) || !d[k].length) d[k] = local[k]; }); if (!d.uiPrefs) d.uiPrefs = local.uiPrefs;
+    ['aiChats', 'aiMemory', 'aiSkills', 'mcpServers'].forEach(k => { if (!Array.isArray(d[k]) || !d[k].length) d[k] = local[k]; }); if (!d.uiPrefs) d.uiPrefs = local.uiPrefs; if (!d.aiSettings) d.aiSettings = local.aiSettings;
   }
   return d;
 }

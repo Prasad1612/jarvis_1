@@ -1,4 +1,4 @@
-// LifeOS Cloud Sync v5 (adds end-to-end encryption support) — paste into Google Sheet > Extensions > Apps Script
+// LifeOS Cloud Sync v6 (v5 + a View_Settings tab so settings/layout/pet/categories/MCP are visible and rescue-restorable) — paste into Google Sheet > Extensions > Apps Script
 // IMPORTANT: after pasting, click Deploy > Manage deployments > (pencil) > Version: "New version" > Deploy.
 // Saving the code alone does NOT update the live /exec URL.
 //
@@ -7,7 +7,7 @@
 //           * Import can rebuild data from the View_ tabs if LifeOS_Data was cleared
 const TOKEN = 'CHANGE_THIS_TO_YOUR_OWN_SECRET';   // same secret goes in LifeOS Settings
 const CHUNK = 40000;                               // cell limit is 50k chars
-const VERSION = 5;                                 // app checks this to detect an outdated deployment
+const VERSION = 6;                                 // app checks this to detect an outdated deployment
 const DATA_SHEET = 'LifeOS_Data';
 const BACKUP_PREFIX = 'Backup_';
 const KEEP_BACKUPS = 10;                           // newest N backups are kept, older ones auto-deleted
@@ -176,6 +176,22 @@ function deleteViewTabs_(keep){
   return deleted;
 }
 
+// Everything that is NOT a list of records (profile, settings, layout, custom categories, budgets, theme, pet, MCP/AI settings, view prefs ...)
+// goes into ONE readable tab: View_Settings. Long values are split in 40k parts (cell limit is 50k).
+const SETTINGS_TAB = 'View_Settings';
+function settingsRows_(d){
+  const rows = [];
+  Object.keys(d).forEach(k => {
+    if (k.charAt(0) === '_') return;
+    const v = d[k];
+    if (Array.isArray(v) && v.length && typeof v[0] === 'object' && v[0] !== null) return;   // those get their own View_<name> tab
+    if (v === null || v === undefined) return;
+    const json = JSON.stringify(v);
+    for (let i = 0, n = 0; i < json.length || n === 0; i += CHUNK, n++) rows.push([k, String(n), json.substr(i, CHUNK)]);
+  });
+  return rows;
+}
+
 // Human-readable view-only tabs (View_tasks, View_trades ...).
 function mirror_(d){
   const keep = [];
@@ -183,8 +199,17 @@ function mirror_(d){
     const v = d[k];
     if (Array.isArray(v) && v.length && typeof v[0] === 'object' && v[0] !== null) keep.push('View_' + k);
   });
+  const SET = settingsRows_(d);
+  if (SET.length) keep.push(SETTINGS_TAB);
   deleteViewTabs_(keep);
-  keep.forEach(name => {
+  if (SET.length) {
+    try {
+      const s = sh_(SETTINGS_TAB); s.clear();
+      s.getRange(1, 1, SET.length + 1, 3).setNumberFormat('@');
+      s.getRange(1, 1, SET.length + 1, 3).setValues([['key', 'part', 'value (JSON)']].concat(SET));
+    } catch (err) { console.error('mirror_ settings: ' + err); }
+  }
+  keep.filter(n => n !== SETTINGS_TAB).forEach(name => {
     try {
       const v = d[name.substring(5)];
       const cols = [...new Set(v.flatMap(o => Object.keys(o || {})))];
@@ -208,6 +233,12 @@ function rebuildFromViews_(){
   SpreadsheetApp.getActive().getSheets().forEach(s => {
     const n = s.getName();
     if (n.indexOf('View_') !== 0) return;
+    if (n === SETTINGS_TAB) {                                   // settings rows -> back into d[key]
+      const sv = s.getDataRange().getValues(), parts = {};
+      for (let r = 1; r < sv.length; r++) { const k = String(sv[r][0] || ''); if (!k) continue; (parts[k] = parts[k] || []).push([Number(sv[r][1]) || 0, String(sv[r][2] == null ? '' : sv[r][2])]); }
+      Object.keys(parts).forEach(k => { try { d[k] = JSON.parse(parts[k].sort((a, b) => a[0] - b[0]).map(x => x[1]).join('')); } catch (e) { console.error('settings ' + k + ': ' + e); } });
+      return;
+    }
     const lr = s.getLastRow(), lc = s.getLastColumn();
     if (lr < 2 || lc < 1) return;
     const rng = s.getRange(1, 1, lr, lc);
