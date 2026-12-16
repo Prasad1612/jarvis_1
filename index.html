@@ -21031,6 +21031,10 @@ requestAnimationFrame(tick);
   .mkc .mkc-btns .btn:first-child{flex:2.4 1 0}
 }
 @media (max-width:640px){
+  /* Market Knowledge filters: search on its own row, then 3 filters per row */
+  .lx-row:has(>#mk-search){display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px!important}
+  .lx-row:has(>#mk-search)>#mk-search{grid-column:1/-1;width:100%!important;max-width:none!important;box-sizing:border-box;height:32px;padding:6px 10px!important}
+  .lx-row:has(>#mk-search)>.form-select{width:100%!important;min-width:0!important;max-width:none!important;flex:none!important;height:30px;padding:4px 8px!important;font-size:12px!important;text-overflow:ellipsis}
   /* Market / Sector / Stock Details: aligned mobile layout */
   .section-header:has([onclick^="MD.recall"]){display:block!important}
   .section-header:has([onclick^="MD.recall"]) .section-subtitle{margin-bottom:10px}
