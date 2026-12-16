@@ -16385,26 +16385,27 @@ const MCP = (() => {
         { id: 'entity', type: 'choice', prompt: 'Which kind of saved item?', normalizePrior: true, options: ents }] };
     }
     const LAYA = 'https://huggingface.co/litert-community/MediaPipe-DecisionMaker-Laya/resolve/main/laya_s256.task';
+    const GEMMA300 = 'https://huggingface.co/litert-community/MediaPipe-TextEmbedder-EmbeddingGemma-300M/resolve/main/embedding_gemma.task';
     const flat = v => v.length > 1 && (v.some(x => !Number.isFinite(x)) || Math.max(...v) - Math.min(...v) < 0.001);      // every option equal = the model did not really read the text
     async function loadDM(src) {
       if (st.dmState === 'loading') return; st.dmState = 'loading'; st.dmWhy = '';
-      const name = src instanceof Blob ? (src.name || 'file') : (src || 'hf270'), laya = /laya/i.test(name);
+      const name = src instanceof Blob ? (src.name || 'file') : (src || 'hf270'), laya = /laya/i.test(name), cpu = /\.task($|\?)/i.test(name);      // .task files can run on the processor
       let dm = null;
       try {
         try { st.dm?.close(); } catch (e) {} st.dm = null;
         const { DecisionMaker, FilesetResolver } = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-decision@1.4.0/+esm');
         const fs = await FilesetResolver.forDecisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-decision@1.4.0/wasm'), sc = schema();
-        const blob = laya && !(src instanceof Blob) ? null : await modelBlob(src);
+        const blob = await modelBlob(src);
         st.dmMode = await gpuLadder(async () => {
-          const base = blob ? { modelAssetBuffer: blob.stream().getReader() } : { modelAssetPath: src };
-          if (laya) base.delegate = 'CPU';                      // Laya .task runs on the processor; the EmbeddingGemma .litertlm files only run on the graphics chip
-          dm = await DecisionMaker.createFromOptions(fs, { baseOptions: base, ...(blob ? { modelAssetSize: blob.size } : {}), maxNumTokens: 256, schema: sc });
+          const base = { modelAssetBuffer: blob.stream().getReader() };
+          if (cpu) base.delegate = 'CPU';                       // the EmbeddingGemma 2 .litertlm files only run on the graphics chip
+          dm = await DecisionMaker.createFromOptions(fs, { baseOptions: base, modelAssetSize: blob.size, maxNumTokens: 256, schema: sc });
           const t = await dm.evaluateChoice('I love eating ripe mangoes.', { instructions: laya ? 'What is the message about?' : '', criteria: { a: 'fruit and food', b: 'a car engine that will not start', c: 'repaying a bank loan' } });
           if (flat(Object.values(t.probabilities || {}))) { try { dm.close(); } catch (e) {} dm = null; throw new Error('Same score for every option, so this model does not work here.'); }
           await dm.prewarm(sc);
-        }, laya ? GPU_MODES.slice(0, 1) : GPU_MODES);
+        }, cpu ? GPU_MODES.slice(0, 1) : GPU_MODES);
         st.dm = dm; st.modelTag4dm = name; st.dmState = 'ready';
-      } catch (e) { try { dm?.close(); } catch (x) {} st.dmState = 'error'; st.dmWhy = String(e.message || e).slice(0, 220) + (laya ? '' : ' · GPU: ' + await gpuName()); }
+      } catch (e) { try { dm?.close(); } catch (x) {} st.dmState = 'error'; st.dmWhy = String(e.message || e).slice(0, 220) + (cpu ? '' : ' · GPU: ' + await gpuName() + '. Use a CPU model below.'); }
     }
     const maxP = p => Array.isArray(p) ? Math.max(...p.map(x => typeof x === 'number' ? x : (x && (x.probability ?? x[1]) || 0))) : p && typeof p === 'object' ? Math.max(...Object.values(p).map(Number)) : 0;
     async function dmGuess(q) {                       // zero-decoding classification: one forward pass, calibrated probabilities
@@ -16418,7 +16419,7 @@ const MCP = (() => {
     }
     const aiFirst = () => { try { return localStorage.getItem('llb_aif') !== '0'; } catch (e) { return true; } };
     const count = tab => docs().filter(d => d.tab === tab).length;
-    return { flat, LAYA, aiFirst, count, tier, prof, capLine, retrieve, recallSync, loadEmb, loadDM, warm, status, dmGuess, st, HF, dmReady: () => st.dmState === 'ready', embReady: () => st.embState === 'ready' };
+    return { flat, GEMMA300, LAYA, aiFirst, count, tier, prof, capLine, retrieve, recallSync, loadEmb, loadDM, warm, status, dmGuess, st, HF, dmReady: () => st.dmState === 'ready', embReady: () => st.embState === 'ready' };
   })();
   window.LLBRAIN = BRAIN;
 
@@ -21281,7 +21282,7 @@ requestAnimationFrame(tick);
     statusEl = el('div', 'st', modelText()); body.appendChild(statusEl);
     const mr = el('div', 'row'), dl = el('button', null, '⬇️ EmbeddingGemma (WebGPU)'), ly = el('button', null, '⬇️ Phone model: Laya (CPU, 678 MB)'), pick = el('button', null, '📁 Pick model file'), file = document.createElement('input');
     file.type = 'file'; file.accept = '.litertlm,.task'; file.hidden = true; file.onchange = () => { if (file.files[0]) load(file.files[0]); };
-    dl.onclick = () => load(); ly.onclick = () => load(window.LLBRAIN && LLBRAIN.LAYA); pick.onclick = () => file.click(); mr.append(ly, dl, pick, file); body.appendChild(mr);
+    dl.onclick = () => load(); ly.onclick = () => load(window.LLBRAIN && LLBRAIN.LAYA); pick.onclick = () => file.click(); const g3 = el('button', 'pri', '⬇️ EmbeddingGemma 300M (CPU, 184 MB)'); g3.onclick = () => load(window.LLBRAIN && LLBRAIN.GEMMA300); mr.append(g3, ly, dl, pick, file); body.appendChild(mr);
     field(body, 'Input text (what should be judged)', D, 'input', 'area', { rows: 3 });
     if (D.mode === 'boolean') { const q = D.boolean; field(body, 'Condition (true or false?)', q, 'condition'); field(body, 'What "true" looks like (optional)', q, 'yes'); field(body, 'What "false" looks like (optional)', q, 'no'); field(body, 'Threshold 0 to 1', q, 'threshold', 'number', { min: 0, max: 1, step: 0.05 }); }
     if (D.mode === 'choice') { field(body, 'Question', D.choice, 'prompt'); field(body, 'Options, one per line  (name: description)', D.choice, 'options', 'area', { rows: 5 }); }
@@ -21301,13 +21302,13 @@ requestAnimationFrame(tick);
     const ex = el('button', null, '✨ Fill example'); ex.onclick = () => { D.input = EX.input; D[D.mode] = JSON.parse(JSON.stringify(EX[D.mode])); save(); render(); };
     const cl = el('button', null, 'Clear'); cl.onclick = () => { D.input = ''; D[D.mode] = blank()[D.mode]; save(); render(); };
     act.append(runBtn, ex, cl); body.appendChild(act);
-    body.appendChild(el('div', 'st', 'Describe each option well. With EmbeddingGemma the question line is not used for Choice and Score. For a saved Laya file, use Pick model file so it is not downloaded again.'));
+    body.appendChild(el('div', 'st', 'Describe each option well. With EmbeddingGemma the question line is not used for Choice and Score. A downloaded model is kept on the phone if there is room.'));
     resultEl = el('div'); body.appendChild(resultEl); runBtn.onclick = run;
   }
   function show(results, ms) {
     resultEl.textContent = '';
     results.forEach(r => {
-      const c = el('div', 'res'); if (window.LLBRAIN && LLBRAIN.flat(r.probs.map(x => x[1]))) { r.answer = 'No decision'; r.note = 'All options got the same score: the model is not working on this phone. Load the Laya (CPU) model.'; } c.appendChild(el('div', null, r.title)); const a = el('b', null, '→ ' + r.answer); a.style.fontSize = '18px'; c.appendChild(a); if (r.note) c.appendChild(el('div', 'st', r.note));
+      const c = el('div', 'res'); if (window.LLBRAIN && LLBRAIN.flat(r.probs.map(x => x[1]))) { r.answer = 'No decision'; r.note = 'All options got the same score: the model is not working on this phone. Load a CPU model.'; } c.appendChild(el('div', null, r.title)); const a = el('b', null, '→ ' + r.answer); a.style.fontSize = '18px'; c.appendChild(a); if (r.note) c.appendChild(el('div', 'st', r.note));
       r.probs.forEach(([k, p]) => { const row = el('div', 'bar'), w = el('div'), i = el('i'); i.style.width = Math.round(p * 100) + '%'; w.appendChild(i); row.append(el('span', null, k), w, el('em', null, Math.round(p * 100) + '%')); c.appendChild(row); });
       resultEl.appendChild(c);
     });
