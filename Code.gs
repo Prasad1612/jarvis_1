@@ -4,11 +4,11 @@
 //
 // v4 adds:  * Wipe now saves a full backup tab (Backup_YYYYMMDD_HHMMSS) BEFORE deleting anything
 //           * Restore from any backup (list + restore actions)
-//           * Import can rebuild data from the View_ tabs if LifeOS_Data was cleared
+//           * Import can rebuild data from the View_ tabs if Life_Ledger_Data was cleared
 const TOKEN = 'CHANGE_THIS_TO_YOUR_OWN_SECRET';   // same secret goes in LifeOS Settings
 const CHUNK = 40000;                               // cell limit is 50k chars
 const VERSION = 6;                                 // app checks this to detect an outdated deployment
-const DATA_SHEET = 'LifeOS_Data';
+const DATA_SHEET = 'Life_Ledger_Data';
 const BACKUP_PREFIX = 'Backup_';
 const KEEP_BACKUPS = 10;                           // newest N backups are kept, older ones auto-deleted
 
@@ -23,7 +23,7 @@ function doGet(e){
     // list backups
     if (p.action === 'backups') return out_({ok:true, backups:listBackups_()});
 
-    // rebuild data from View_ tabs (used when LifeOS_Data is empty / wiped but View_ tabs still hold records)
+    // rebuild data from View_ tabs (used when Life_Ledger_Data is empty / wiped but View_ tabs still hold records)
     if (p.action === 'views') {
       const d = rebuildFromViews_();
       return out_({ok:true, records:countRecords_(d), updatedAt:readData_().ts, data:d});
@@ -117,7 +117,7 @@ function countRecords_(d){
 }
 
 // Best available copy of what is in the sheet right now:
-// LifeOS_Data if it has records, otherwise rebuilt from View_ tabs, otherwise nothing.
+// Life_Ledger_Data if it has records, otherwise rebuilt from View_ tabs, otherwise nothing.
 function snapshot_(){
   const cur = readData_();
   if (cur.data && !cur.data._wiped && countRecords_(cur.data) > 0) return {data:cur.data, records:countRecords_(cur.data), source:'data'};
