@@ -14017,7 +14017,6 @@ function appDetail(t, q) {                          // the part of the tab knowl
   if (iG && m.g) out.push('Mentor tip: ' + m.g);
   return out.join(' ').slice(0, 760);
 }
-const tabBrief = tab => { const m = APPMAP[tab]; return m ? (m.w + ' Create: ' + m.c).slice(0, 460) : aboutTab(tab); };
 const GSTOP = new Set('the a an is are to of in on for my me i do how what where which can you it and or with this that when does tab app'.split(' '));
 const gtok = s => (String(s).toLowerCase().replace(/\bback[\s-]?ups?\b/g, 'backup').replace(/\bback ?up\b/g, 'backup').match(/[a-z]{3,}/g) || []).filter(w => !GSTOP.has(w));
 function guideFor(q, max = 2) {                           // keyword scoring (no model needed): top matching guide entries, or []
@@ -14234,19 +14233,6 @@ function pageDefault(tab, t) {                  // plain text typed while ON a t
     case 'watchlist': { m = t.match(/^([A-Za-z][\w&-]{1,15})(?:\s+(?:because|for|-|:)?\s*(.+))?$/); return m && !/\s/.test(m[1]) ? cmd('add_watch', { symbol: m[1].toUpperCase(), reason: m[2] || '' }) : null; }
   } return null; })();
   return c ? { ...c, force: true, note } : null;
-}
-async function aiRewrite(text, tab) {            // the model's only job here: rewrite plain language into ONE command the rules can run (or ASK)
-  if (busy) return null; const sp = SPEC[tab] || SPEC.dashboard, g = SPEC.dashboard;
-  const ex = sp.ex.concat(tab === 'dashboard' ? [] : g.ex.slice(0, 1)).map(([i, o]) => `Input: ${i}\nOutput: ${o}`).join('\n');
-  const cl = [...new Set(sp.cmds.concat(tab === 'dashboard' ? [] : g.cmds, ['open <tab> tab', 'add trade <symbol> long entry <price> qty <n>', 'add strategy <name>', 'add rule <text>', 'add market plan bias bullish', 'add strength <title>', 'edit <trade|goal|strategy|...> <name>', 'delete <thing> <name>', 'copy <thing> <name>']))];
-  const sys = `You turn a request into ONE command for Life Ledger, a personal planner app. Current tab: ${tabLabel(tab)}. ${aboutTab(tab)}\nAllowed commands:\n${cl.map(x => '- ' + x).join('\n')}\nRules: pick the command that matches what the user means, even if the wording is casual. Keep the user's own words for titles. Do not invent dates or amounts. Reply with the command only. If the request is a question or none of the commands fit, reply: ASK\n${ex}`;
-  let out = ''; setBusyUI(true); setSt('Understanding your request…');
-  try { out = await gen(() => [{ role: 'system', content: redact(sys) }, { role: 'user', content: 'Input: ' + redact(text).slice(0, 300) + '\nOutput:' }], { tokens: 48, temp: .1 }); }
-  catch (e) { setSt('Model error: ' + fmtErr(e)); return null; } finally { setBusyUI(false); }
-  let line = String(out).split('\n').map(x => x.trim()).find(Boolean) || ''; line = line.replace(/^output:\s*/i, '').replace(/^[`"'“]+|[`"'”]+$/g, '').split(/\s+Input:/i)[0].trim();
-  setReady(); if (!line || /^ASK\b/i.test(line)) return null;
-  const c = parseRules(line); if (c) return !/^(help|greet|who|thanks|undo)$/.test(c.tool) ? { c, line } : null;
-  return /^(add|create|new|log|edit|change|update|delete|remove|copy|duplicate)\b/i.test(line) && entOf(line, false) ? { agentLine: line, line } : null;
 }
 async function understand(text) {
   if (await MCP.act(text)) return;
@@ -14556,6 +14542,8 @@ const idle = () => { clearTimeout(idleT); idleT = setTimeout(() => busy ? idle()
 document.addEventListener('visibilitychange', () => { if (!document.hidden) return; stopVoice(); if (window.LLAI?.loaded) { clearTimeout(idleT); idleT = setTimeout(() => busy ? idle() : unload(), IDLE_MS); } });
 
 async function gen(build, o = {}) {              // one place that talks to the model (browser engine or native Android)
+  if (!reqDepth) userStopped = false;               // not inside a chat request (buttons, load callbacks): start fresh
+  if (userStopped) return '';                       // ⏹ was tapped earlier in this request: do not start another model step
   busy = true; stopped = false; clearTimeout(idleT);
   try {
     if (!useGem()) await load();
@@ -14587,7 +14575,7 @@ async function gen(build, o = {}) {              // one place that talks to the 
     return out;
   } finally { busy = false; idle(); }
 }
-function stopAI() { stopped = true; try { gemAbort?.abort(); } catch (e) {} try { window.LLAI?.abort(); } catch (e) {} try { window.NativeLLM?.cancel?.(); } catch (e) {} setSt('Stopping…'); }
+function stopAI(user = true) { stopped = true; if (user) userStopped = true; try { gemAbort?.abort(); } catch (e) {} try { window.__nativeLLMChunk && window.__nativeLLMChunk('', true); } catch (e) {}   /* native engine may never call back after cancel: release its promise so busy cannot get stuck */ try { window.LLAI?.abort(); } catch (e) {} try { window.NativeLLM?.cancel?.(); } catch (e) {} setSt('Stopping…'); }
 const setBusyUI = on => { const b = $('llAiGo'); if (b) { b.textContent = on ? '⏹' : '➤'; b.classList.toggle('stop', on); b.title = on ? 'Stop' : 'Send'; } };
 const bigModel = () => useGem() || window.LLAI?.activeId === 'e2b' || window.LLAI?.activeId === 'e2bg' || window.LLAI?.activeId === 'srv';
 const loopy = (full, tokens) => { const L = String(full).split('\n').map(x => x.trim().toLowerCase()).filter(x => x.length > 3), c = {}; for (const x of L) { c[x] = (c[x] || 0) + 1; if (c[x] >= 3) return true; }
@@ -14650,12 +14638,12 @@ async function streamAI0(build, o = {}) {         // live AI bubble with timer; 
         const det = document.createElement('details'); det.className = 'llai-json llai-prompt';
         const sm = document.createElement('summary'); sm.textContent = '🔍 What the AI saw · ' + ms.length + ' msgs · ~' + Math.round(txt.length / 4) + ' tokens (tap)';
         const pre = document.createElement('pre'); pre.textContent = txt; det.append(sm, pre); d.insertBefore(det, d.body); },
-      onThought: (t, live) => { thNat = t; const n = Date.now(); if (live === false || n - lastTh >= 60) { lastTh = n; thinkUI(joinTh(thNat, thTag), live); } if (t.length > 9000 && !cut) { cut = true; stopAI(); } },       // a model that never stops thinking is cut off
+      onThought: (t, live) => { thNat = t; const n = Date.now(); if (live === false || n - lastTh >= 60) { lastTh = n; thinkUI(joinTh(thNat, thTag), live); } if (t.length > 9000 && !cut) { cut = true; stopAI(false); } },       // a model that never stops thinking is cut off
       onChunk: full0 => { first = true; const n = Date.now(); let full = full0;
         { const sp = splitThinkTags(full0); if (sp.tagged) { thTag = sp.think; full = sp.answer; if (sp.think) thinkUI(joinTh(thNat, sp.think), sp.open || !sp.answer); if (sp.open || !sp.answer) { if (!o.hide && n - lastPaint >= 50) { lastPaint = n; d.body.textContent = '…'; } return; } } }
         thinkDone();      // paint ~20x/s and check for loops ~4x/s instead of on every token; the final text is always written when the answer ends
         if (!o.hide && n - lastPaint >= 50) { lastPaint = n; d.body.textContent = full; stick(); }
-        if (!cut && n - lastLoop >= 250) { lastLoop = n; if (loopy(full, o.tokens)) { cut = true; stopAI(); } } } });
+        if (!cut && n - lastLoop >= 250) { lastLoop = n; if (loopy(full, o.tokens)) { cut = true; stopAI(false); } } } });
     if (!out) { d.firstChild.className = 'llai-tag sys'; d.firstChild.textContent = TAGS.sys; d.body.textContent = cut ? '✂️ The model kept thinking without answering, so I stopped it. Try again, or switch 🧠 Think off.' : '⏹ Stopped.'; thinkDone(); setReady(); return { d, out: '', error: true }; }
     let fin = out; { const sp = splitThinkTags(out); if (sp.tagged) { if (sp.think) thinkUI(joinTh(thNat, sp.think), false); fin = sp.answer || (o.think ? '(The model only wrote its thinking. Open 🧠 above to read it, or ask again.)' : out); } }
     if (cut) { const seen = new Set(); fin = out.split('\n').slice(0, -1).filter(x => { const k = x.trim().toLowerCase(); if (!k) return true; if (seen.has(k)) return false; seen.add(k); return true; }).join('\n').trim() || out; }
@@ -14678,6 +14666,7 @@ async function streamAI0(build, o = {}) {         // live AI bubble with timer; 
 }
 
 /* ---------- speech out / handle input ---------- */
+let userStopped = false, reqDepth = 0;   // userStopped: the person tapped ⏹ → every later model step of that request is skipped
 let lastReq = '', pending = null, rec = null, listening = false, silent = 0, loadOK = false, asked = false, stopped = false, lastQ = '', lastItem = null;
 function speak(t) {
   const next = () => { if (listening && cfg.hands) setTimeout(listen, 250); };
@@ -15177,7 +15166,6 @@ async function autoDraft() {
   form.stage = 'more'; if (!gemmaReady()) bubble('ℹ️ Built-in draft (instant). Tap 🔁 Gemma redraft below for an AI-written version.', 'ai', 'sys'); nextAsk();
 }
 /* Gemma gets: the tab's purpose + the exact JSON form (keys, types, allowed values). The app then validates EVERY key against the schema and only keeps correct fields. */
-const jsonShape = fs => '{' + fs.map(f => `"${f.k}":${f.t === 'list' ? '[]' : f.t === 'num' ? '0' : '""'}`).join(',') + '}';
 const jsonHelp = fs => fs.map(f => `${f.k} = ${f.t === 'list' ? 'list of short steps' : f.t === 'enum' ? 'one of ' + f.o.join('|') : f.t === 'num' ? 'number' : f.t === 'date' ? 'date YYYY-MM-DD' : 'short text'} (${f.l})`).join('; ');
 function readJsonFields(out, fs) {                        // tolerant: works on half-finished JSON too; unknown keys are ignored, bad values are dropped
   const got = {}, txt = String(out).replace(/```(?:json)?/g, '');
@@ -15439,7 +15427,6 @@ const MOTIVE = {
   stickynotes: 'Quick colourful notes for anything short.',
   log: 'Activity log: an audit trail of what changed in the app.',
   settings: 'Backup and restore, Google Sheet sync, theme, profile and assistant options. Private: the assistant never reads your tokens.' };
-const PARENT = { checklists: 'Market', watchlist: 'Market', styles: 'Market', knowledge: 'Market' };
 function tabDossier(tab, brief) {
   const L = pagePath(tab), m = APPMAP[tab] || {}, ek = TAB_ENT[tab], E = ek && ENT[ek], out = [`📖 ${L}`];
   out.push('🎯 Motive: ' + (MOTIVE[tab] || aboutTab(tab)));
@@ -16500,14 +16487,20 @@ const phHint = () => { const e = $('llAiTxt'); if (e) e.placeholder = { ai: 'Ask
 function setMode(m) { cfg.mode = m; SS('mode', m); updCtx(); document.querySelectorAll('#llAiModes button').forEach(b => b.classList.toggle('on', b.dataset.m === m)); }
 
 async function handle(text, opt) {
-  text = text.trim(); if (!text) return; $('llAiSug') && ($('llAiSug').style.display = 'none');
+  if (!opt?.again) userStopped = false;             // a new message from the person starts a fresh request
+  reqDepth++; try { return await handle0(text, opt); } finally { reqDepth--; }
+}
+async function handle0(text, opt) {
+  text = String(text == null ? '' : text).trim(); if (!text) return; $('llAiSug') && ($('llAiSug').style.display = 'none');
   if (!cfg.on) { cfg.on = true; SS('on', '1'); $('llAiOn').checked = true; paint(); }
   if (!opt?.again) bubble(text, 'me'); { const fx = (cfg.sysoff || cfg.talk) ? text : fuzzyFix(text); if (fx !== text) { bubble('✏️ Read as: ' + fx, 'ai', 'sys'); text = fx; } } const l = text.toLowerCase().replace(/[.!?]+$/, ''); lastQ = text;
   if (/^(stop|quiet|stop listening)$/.test(l)) { expire(); stopVoice(); if (busy) stopAI(); return void bubble('Stopped.', 'ai', 'sys'); }
   if (cfg.talk && !/^\/talk\b/i.test(text)) return talkChat(text);
   if (pending) { if (YES.test(l)) return pending.settle(0); if (NO.test(l)) return pending.settle(pending.n - 1); expire(); }
   if (form && !/^\//.test(text) && agent(text)) return;                                   // a typed answer to a follow-up question (so yes / ok never re-runs the last request)
-  if (!opt?.again && YES.test(l) && lastReq) return handle(lastReq, { again: true });          // "do it" with nothing waiting: run my last request
+  if (text === '/') return say(HELP);                                                   // lone "/" = show the command list, not an AI question
+  if (!opt?.again && YES.test(l) && lastReq) return handle(lastReq, { again: true });
+  if (!pending && !form && (YES.test(l) || NO.test(l))) return say('👍 Nothing is waiting for a yes / no right now. Tell me what to do, or type "help".', 'sys');          // "do it" with nothing waiting: run my last request
   if (!opt?.again && !YES.test(l) && !NO.test(l) && !/^\//.test(text)) lastReq = text;
   if (roleBlocks(text, l)) return;
   { const cm = l.match(/^(?:self ?-?check|check(?: all)?(?: tabs?)?|audit|what do you know(?: about (.+))?)$/) || l.match(/^(?:self ?-?check|check|audit)\s+(?:tab\s+)?([a-z ]{3,24})$/); if (cm) return MCP.selfTest(cm[1] || ''); }
@@ -16654,7 +16647,7 @@ async function runMedia(items, text) {
   speak(r.out.slice(0, 400)); if (r.out.length > 200) attachActions(r.d, r.out, { q, tab: activeTab(), mode: cfg.mode, src: 'ai' });
 }
 function sendMedia(text) {
-  const items = att.slice(); text = String(text || '').trim();
+  userStopped = false; const items = att.slice(); text = String(text || '').trim();
   if (window.NativeLLM && !useGem()) return say('📎 Attachments need Gemma 4 E2B in the browser or the Gemini API (the Android native model is text-only).', 'sys');
   if (!cfg.on) { cfg.on = true; SS('on', '1'); $('llAiOn').checked = true; paint(); }
   const me = bubble(text || '(attachment)', 'me');
@@ -17015,7 +17008,7 @@ function ui() {
   ta.addEventListener('input', grow); ta.addEventListener('focus', () => setTimeout(() => ta.scrollIntoView({ block: 'nearest' }), 250));
   $('llAiX').onclick = () => { stopVoice(); box.classList.remove('open'); syncDock(); };
   $('llAiGo').addEventListener('mousedown', ev => ev.preventDefault());   // tapping Send must not steal focus from the text box → mobile keyboard stays open
-  $('llAiGo').onclick = () => { if (busy) return stopAI(); const e = $('llAiTxt'); const v = e.value; e.value = ''; e.style.height = 'auto'; sugUpdate(); const keep = () => { try { e.focus({ preventScroll: true }); } catch (x) {} }; keep(); if (att.length) sendMedia(v); else handle(v); keep(); setTimeout(keep, 80); };
+  $('llAiGo').onclick = () => { if (busy || $('llAiGo').classList.contains('stop')) return stopAI(); const e = $('llAiTxt'); const v = e.value; e.value = ''; e.style.height = 'auto'; sugUpdate(); const keep = () => { try { e.focus({ preventScroll: true }); } catch (x) {} }; keep(); if (att.length) sendMedia(v); else handle(v); keep(); setTimeout(keep, 80); };
   $('llAiTxt').oninput = sugUpdate;
   $('llAiTxt').onkeydown = e => { if (e.key === 'Tab' && slashComplete()) { e.preventDefault(); sugUpdate(); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (slashComplete()) { sugUpdate(); return; } $('llAiGo').click(); } };
