@@ -2732,9 +2732,14 @@ body.ll-kb #llAi .llai-mr{--tbh:32px}
 @media (max-width:640px){.mc-sum-grid{grid-template-columns:repeat(2,minmax(0,1fr));font-size:11px}}
 </style>
 <style id="llai-ux3">
-.llai-chipsrow{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.llai-chipsrow button{height:30px;padding:0 11px;border-radius:999px;border:1px solid var(--border);background:var(--bg3);color:var(--text);font-size:11.5px;font-weight:600;cursor:pointer}
-.llai-chipsrow button:hover{border-color:var(--accent)}.llai-chipsrow button:active{background:var(--accent);color:#fff}
+.llai-pop.llai-menu{box-sizing:border-box;width:236px;min-width:0;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px);overflow-y:auto;overscroll-behavior:contain;padding:8px 8px 5px;border-radius:18px}
+.llai-menu>*{flex-shrink:0}
+.llai-menu .lp-time{font-size:11px;padding:0 4px 6px;margin-bottom:5px}
+.llai-menu .lp-acts{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding-bottom:6px;margin-bottom:4px;border-bottom:1px solid var(--border)}
+.llai-pop.llai-menu .lp-acts button{justify-content:flex-start;gap:4px;width:100%;min-width:0;height:36px;padding:0 6px;background:var(--bg2);font-size:11.5px;font-weight:600}
+.llai-pop.llai-menu>button{height:40px;padding:0 6px;gap:10px;font-size:13.5px}
+.llai-pop.llai-menu>button svg{width:18px;height:18px}
+@media (pointer:fine){.llai-pop.llai-menu{width:224px}.llai-pop.llai-menu>button{height:32px;font-size:12.5px}.llai-pop.llai-menu .lp-acts button{height:30px}.llai-pop.llai-menu>button:hover{background:rgba(127,127,127,.18)}}
 .llai-m.me.lp-old{opacity:.5}
 #llAiEditBar{display:none;align-items:center;gap:8px;padding:6px 12px;font-size:12px;color:var(--text);background:rgba(124,92,255,.14);border-top:1px solid rgba(124,92,255,.4)}
 #llAiEditBar.show{display:flex}#llAiEditBar span{flex:1;min-width:0}
@@ -2993,9 +2998,9 @@ html body #set-notify .nt-grid .nt-duo{border-top:0}
 .llai-fb button{padding:2px 10px!important;font-size:14px!important}.llai-fb button.chosen{border-color:var(--accent);background:var(--bg2);opacity:1!important}
 /* 👍/👎 appear only in the long-press menu of an answer; a small badge remembers what you chose */
 #llAi .llai-m[data-rated]{position:relative}#llAi .llai-m[data-rated]::after{content:attr(data-rated);position:absolute;right:8px;bottom:3px;font-size:13px;opacity:.9;pointer-events:none}
-.llai-menu .lp-rate{display:flex;gap:10px;padding:2px 0 10px;margin-bottom:6px;border-bottom:1px solid var(--border)}
-.llai-pop.llai-menu .lp-rate button{flex:1;justify-content:center;height:46px;padding:0 8px;gap:8px;border-radius:14px;background:var(--bg2);font-size:14px}
-.llai-pop.llai-menu .lp-rate button i{font-style:normal;font-size:20px}
+.llai-menu .lp-rate{display:flex;gap:6px;padding:0 0 6px;margin-bottom:5px;border-bottom:1px solid var(--border)}
+.llai-pop.llai-menu .lp-rate button{flex:1;justify-content:center;height:28px;padding:0 4px;gap:4px;border-radius:9px;background:var(--bg2);font-size:11px}
+.llai-pop.llai-menu .lp-rate button i{font-style:normal;font-size:12px}@media (pointer:fine){.llai-pop.llai-menu .lp-rate button{height:24px}}
 body.ll-talk #llAiMcpBtn{opacity:.4}
 /* MCP servers panel */
 .llai-mcp .mtabs2 button.on{border-color:var(--accent);color:var(--accent);font-weight:700}
@@ -18306,6 +18311,8 @@ function toggleStickySettings() { const pg = document.getElementById('page-stick
       if(!m.classList.contains('me')&&window.__llaiRate&&!m.querySelector('.llai-tag.sys')){const rr=document.createElement('div');rr.className='lp-rate';
         [['👍','Helpful',true],['👎','Not helpful',false]].forEach(([ic,lb,g])=>{const b=document.createElement('button');b.type='button';b.innerHTML='<i>'+ic+'</i><span></span>';b.lastChild.textContent=lb;b.addEventListener('pointerdown',e=>e.preventDefault());
           b.onclick=e=>{e.stopPropagation();if(m.dataset.rated){toast('Already rated '+m.dataset.rated,true);hideMenu();return;}let p=m.previousElementSibling;while(p&&!p.classList.contains('me'))p=p.previousElementSibling;const rt=n=>String((n.body||n).innerText||(n.body||n).textContent||'').trim();if(window.__llaiRate(g,p?rt(p):'',rt(m)))m.dataset.rated=ic;hideMenu();};rr.appendChild(b);});menu.appendChild(rr);}
+      const quick=!sel&&window.__llaiQuick?window.__llaiQuick(m):[];
+      if(quick.length){const g=document.createElement('div');g.className='lp-acts';quick.forEach(([lb,fn])=>btn(g,lb,()=>{hideMenu();fn();}));menu.appendChild(g);}
       if(sel){mrow('Copy selection',ICO.copy,()=>done(sel,'Selection'));mrow('Copy message',ICO.copy,()=>done(textOf(m),'Message'));mrow('Select all',ICO.sel,()=>{hideMenu();selectAll(m);setTimeout(onSel,60);});}
       else{mrow('Copy message',ICO.copy,()=>done(textOf(m),'Message'));mrow('Select text',ICO.sel,()=>{hideMenu();selectAll(m);setTimeout(onSel,60);});}
       if(m.classList.contains('me'))mrow('Edit & resend',ICO.edit,()=>{hideMenu();window.__llaiEdit&&window.__llaiEdit(textOf(m),m);});
@@ -18351,7 +18358,7 @@ function toggleStickySettings() { const pg = document.getElementById('page-stick
       if(live){try{const after=localStorage.getItem('lifeos2_'+k);if(after!==before){if(!(k in tx.keys))tx.keys[k]=before;commit();}}catch(e){}}return r;};}
   function commit(){if(!tx||!Object.keys(tx.keys).length)return;let a=rd(UK,[]);a=a.filter(e=>e.id!==tx.id);tx.q=tx.q||lastUser().slice(0,70);a.unshift({id:tx.id,ts:tx.ts,q:tx.q,keys:tx.keys});a=a.slice(0,10);
     while(a.length&&!wr(UK,a))a.pop();}
-  document.addEventListener('click',e=>{const t=e.target;if(!t.closest)return;if(t.closest('#llAiLog')&&t.closest('button')&&!t.closest('.llai-undo'))openTx();else if(t.closest('#llAiGo'))openTx();},true);
+  document.addEventListener('click',e=>{const t=e.target;if(!t.closest)return;if((t.closest('#llAiLog')&&t.closest('button')&&!t.closest('.llai-undo'))||t.closest('.llai-menu .lp-acts'))openTx();else if(t.closest('#llAiGo'))openTx();},true);
   document.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&e.target&&e.target.id==='llAiTxt')openTx();},true);
   const tabNice=k=>k.replace(/^lifeos2_/,'');
   function showUndo(){const a=rd(UK,[]);const d=addCard('llai-undo','');
@@ -18383,13 +18390,10 @@ function toggleStickySettings() { const pg = document.getElementById('page-stick
 
   /* ===== #4 SMART QUICK-REPLIES under the latest AI answer ===== */
   const QR=[['➕ Add to tasks','Turn your last answer into tasks and add them.'],['✂️ Shorter','Make your last answer shorter.'],['🔍 More detail','Explain your last answer in more detail.'],['📝 Save as note','Save your last answer as a note.']];
-  const timers=new WeakMap();
-  function chipsFor(m){if(!m||!m.isConnected)return;document.querySelectorAll('#llAiLog .llai-chipsrow').forEach(x=>x.remove());const row=document.createElement('div');row.className='llai-chipsrow';
-    QR.forEach(([l,q])=>{const b=document.createElement('button');b.type='button';b.textContent=l;b.onclick=()=>send(q);row.appendChild(b);});m.appendChild(row);}
-  function watchAnswers(log){new MutationObserver(ms=>{ms.forEach(r=>{const m=r.target.nodeType===1?r.target.closest('.llai-m.ai'):(r.target.parentElement&&r.target.parentElement.closest('.llai-m.ai'));
-      if(!m||m.classList.contains('llai-plan')||m.classList.contains('llai-brief')||m.classList.contains('llai-undo')||!m.querySelector(':scope>.llai-tag.ai'))return;
-      if(r.target.closest&&r.target.closest('.llai-chipsrow'))return;clearTimeout(timers.get(m));timers.set(m,setTimeout(()=>{const t=String((m.body||m).innerText||'');if(t.trim().length>60&&!m.querySelector('.llai-chipsrow')&&m===[...log.querySelectorAll('.llai-m.ai')].pop())chipsFor(m);},1400));});
-    cfObserve(ms);}).observe(log,{childList:true,subtree:true,characterData:true});}
+  window.__llaiQuick=m=>{            // shown only in the long-press menu, and only for the newest AI answer (the actions work on "your last answer")
+    const last=[...document.querySelectorAll('#llAiLog .llai-m.ai')].filter(x=>x.querySelector(':scope>.llai-tag.ai')&&!x.matches('.llai-plan,.llai-brief,.llai-undo')).pop();
+    return m===last&&String((m.body||m).innerText||'').trim().length>60?QR.map(([l,q])=>[l,()=>send(q)]):[];};
+  function watchAnswers(log){new MutationObserver(()=>cfObserve()).observe(log,{childList:true,subtree:true,characterData:true});}
 
   /* ===== #8 CONFIDENCE: "AI guessed" on plan-card values the AI invented ===== */
   function cfObserve(){document.querySelectorAll('#llAiLog .llai-plan:not([data-cf])').forEach(card=>{const rows=card.querySelectorAll('.r.s-ai');if(!card.querySelector('.r'))return;card.dataset.cf='1';
