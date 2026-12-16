@@ -2097,7 +2097,7 @@ body.lp-on{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
   .wl-card .wl-left{display:contents}
   .wl-card .wl-title{grid-column:1/-1;grid-row:1}
   .wl-card .wl-stars{grid-column:1;grid-row:2;margin-top:6px}
-  .wl-card .wl-biaslbl{grid-column:1;grid-row:3}
+  .wl-card .wl-biaslbl{grid-column:1;grid-row:3;white-space:nowrap;min-width:0;font-size:clamp(9.5px,2.9vw,11px)!important;letter-spacing:-.1px}
   #wlList .wl-actions{grid-column:2;grid-row:2 / span 2;display:flex!important;flex-wrap:nowrap!important;gap:4px!important;margin:6px 0 0!important;align-self:start;justify-content:flex-end}
   #wlList .wl-actions .btn{min-height:28px!important;padding:3px 7px!important;font-size:11px!important}
   #wlList .wl-actions .btn-ghost,#wlList .wl-actions .btn-danger{min-width:28px!important;padding:3px 6px!important}
@@ -21016,7 +21016,8 @@ requestAnimationFrame(tick);
   #backupModal .modal-footer .btn{justify-content:center;width:100%;padding-left:4px;padding-right:4px}
   /* Money: period + type controls fill the line */
   .mc-ctl{width:100%;display:grid;grid-template-columns:1fr 1fr}
-  .mc-dwmy{grid-column:1/-1;margin:0}
+  .mc-dwmy{grid-column:1/-1;margin:0;order:2}
+  .mc-ctl>.btn{order:1}
   .mc-dwmy .btn{flex:1;min-height:36px}
   .mc-ctl>.btn{justify-content:center;min-height:36px}
   /* Market Knowledge: text uses the full width, buttons in one row at the bottom */
@@ -21028,6 +21029,20 @@ requestAnimationFrame(tick);
   .mkc .mkc-btns{order:2;display:flex;flex-wrap:nowrap;gap:6px;width:100%;margin-top:12px;padding-top:10px;border-top:1px solid var(--border)}
   .mkc .mkc-btns .btn{flex:1 1 0;min-width:0;min-height:34px;justify-content:center;padding-left:2px;padding-right:2px;white-space:nowrap}
   .mkc .mkc-btns .btn:first-child{flex:2.4 1 0}
+}
+@media (max-width:640px){
+  /* Market / Sector / Stock Details: aligned mobile layout */
+  .section-header:has([onclick^="MD.recall"]){display:block!important}
+  .section-header:has([onclick^="MD.recall"]) .section-subtitle{margin-bottom:10px}
+  .section-header:has([onclick^="MD.recall"]) .lx-row{display:grid!important;grid-template-columns:1fr 1fr 1fr;gap:6px!important;width:100%}
+  .section-header:has([onclick^="MD.recall"]) .lx-row .btn{width:100%;justify-content:center;white-space:nowrap;padding:4px 6px!important;min-height:30px!important;height:30px;font-size:12px!important;line-height:1.2}
+  .mdx-bar{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin:8px 0}
+  .mdx-bar>.mdx-q{grid-column:1/-1;width:100%;box-sizing:border-box;padding:6px 10px;height:32px}
+  .mdx-bar>.mdx-chips{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+  .mdx-chips button{padding:3px 4px;min-height:26px;font-size:11.5px;text-align:center;white-space:nowrap}
+  .mdx-bar>select{grid-column:span 3;width:100%;min-width:0;box-sizing:border-box;padding:4px 8px;height:30px;font-size:12px}
+  .mdx-bar>select:only-of-type{grid-column:1/-1}
+  .mdx-bar>.mdx-mini{grid-column:span 2;width:100%;min-height:28px;height:28px;padding:3px 4px;font-size:11.5px;border-radius:10px;text-align:center;white-space:nowrap}
 }
 </style>
 </body>
