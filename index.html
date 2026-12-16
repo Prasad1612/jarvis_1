@@ -20123,6 +20123,21 @@ window.mdEnhance=function(host,X){
 .llpet-paw{position:fixed;z-index:8980;font-size:12px;pointer-events:none;opacity:.55;animation:ppfade 3s forwards}
 @keyframes ppfade{to{opacity:0}}
 #llpetCv{position:fixed;inset:0;width:100%;height:100%;z-index:8985;pointer-events:none;display:none}
+/* ===== v4: lightweight "3D look" (SVG lighting filter + depth scale + living ground shadow + perspective lean) ===== */
+#llpet{transform-origin:50% 100%}
+#llpet.d3 .pp-flip{perspective:320px}
+#llpet.d3 .pp-body{transition:transform .3s ease-out}
+#llpet.d3:is([data-st=walk],[data-st=follow],[data-st=stalk]) .pp-body{transform:rotateY(-8deg)}
+#llpet.d3:is([data-st=run],[data-st=chase],[data-st=lunge]) .pp-body{transform:rotateY(-16deg) rotateZ(-1deg)}
+#llpet.d3 .pp-sh{height:11px;bottom:-5px;left:6%;width:88%;border-radius:0;background:radial-gradient(ellipse at center,rgba(0,0,0,.42) 0,rgba(0,0,0,.18) 55%,rgba(0,0,0,0) 72%);transition:transform .25s,opacity .25s}
+@keyframes shgal{0%,50%,100%{transform:scale(1);opacity:1}25%,75%{transform:scale(.78,.8);opacity:.6}}
+@keyframes shhop{0%,100%{transform:scale(1);opacity:1}55%{transform:scale(.55);opacity:.45}}
+#llpet.d3:is([data-st=run],[data-st=chase],[data-st=lunge]) .pp-sh{animation:shgal var(--wd) ease-in-out infinite}
+#llpet.d3[data-st=play] .pp-sh{animation:shhop 1s ease-in-out infinite}
+#llpet.d3:is([data-st=surprise],[data-st=pounce],[data-st=strike]) .pp-sh{animation:shhop .6s ease-out 1}
+#llpet.d3[data-st=drag] .pp-sh{transform:translateY(16px) scale(.6);opacity:.35}
+#llpet.d3[data-st=roll] .pp-sh{transform:scaleX(1.12)}
+#llpet.d3 .pp-eyes{filter:none}
 /* ===== v2: front view, roll, shy, fear, surprise, stun, stalk, attack, hunt ===== */
 #llpet::before{content:'';position:absolute;inset:-10px}
 #llpet .pp-bub{max-width:min(210px,72vw)}
@@ -20567,12 +20582,24 @@ function frontArt(k) {
     `<ellipse cx="50" cy="50" rx="${dn ? 22 : 20}" ry="19" fill="${p.b}"/><ellipse cx="50" cy="54" rx="10" ry="13" fill="${p.l}" opacity=".9"/>${mark}` + leg('fl', 35) + leg('fr', 54.5) + arms +
     `<g class="fhead" style="transform-origin:50px 40px">${h}</g><path class="sweat" d="M68,14 q-3,5 0,7 q3,-2 0,-7Z" fill="#7fd3ff"/><g class="stars" fill="#ffd54a" font-size="7"><text x="46.5" y="3">✦</text><text x="68" y="34">✦</text><text x="25" y="34">✦</text></g></svg>`;
 }
-const ART = (k, pose) => pose === 'front' ? frontArt(k) : pose === 'back' ? quadBack(k) : k === 'dino' ? (pose === 'sleep' ? dinoSleep() : dino()) : (pose === 'sleep' ? quadSleep(k) : quad(k));
-const D = { a: 'cat', mode: 'auto', size: 60, name: 'Tiny', talk: 1, voice: 0, trail: 1, path: 0, chatty: 1, show: 1, btn: 1, bx: null, by: null, found: 0 };
+const ART0 = (k, pose) => pose === 'front' ? frontArt(k) : pose === 'back' ? quadBack(k) : k === 'dino' ? (pose === 'sleep' ? dinoSleep() : dino()) : (pose === 'sleep' ? quadSleep(k) : quad(k));
+/* 3D look: static gradient shading baked into each body part (no live filter, so no flicker) */
+const SHADE_DEF = '<defs><radialGradient id="llpsh" cx=".34" cy=".26" r=".9"><stop offset="0" stop-color="#fff" stop-opacity=".26"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".3"/></radialGradient></defs>';
+function shade(svg, k) {
+  const p = PAL[k], ok = new Set(['b', 'd', 'l', 'm', 'm2', 'ear'].map(x => p[x]).filter(Boolean).map(x => x.toLowerCase()));
+  return svg.replace(/<(ellipse|circle|path)\b([^>]*?)\/>/g, (m, tag, at) => {
+    const f = /\sfill="(#[0-9a-fA-F]{6})"/.exec(at);
+    if (!f || !ok.has(f[1].toLowerCase()) || /opacity|stroke|blush/.test(at)) return m;
+    return m + '<' + tag + at.replace(f[0], ' fill="url(#llpsh)"') + '/>';
+  }).replace(/(<svg[^>]*>)/, '$1' + SHADE_DEF);
+}
+const ART = (k, pose) => C.d3 ? shade(ART0(k, pose), k) : ART0(k, pose);
+const D = { a: 'cat', mode: 'auto', size: 60, name: 'Tiny', talk: 1, voice: 0, trail: 1, path: 0, chatty: 1, show: 1, btn: 1, bx: null, by: null, found: 0, d3: 1 };
 let C = Object.assign({}, D); try { Object.assign(C, JSON.parse(localStorage.getItem(K) || '{}')); } catch (e) {}
 if (!AN[C.a]) C.a = 'cat'; if (![44, 60, 84, 120].includes(+C.size)) C.size = 60; C.size = +C.size;
 const save = () => { try { localStorage.setItem(K, JSON.stringify(C)); } catch (e) {} };
 
+document.body.insertAdjacentHTML('beforeend', '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><filter id="llp3d" x="-20%" y="-30%" width="140%" height="160%" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceAlpha" stdDeviation="2" result="b"/><feDiffuseLighting in="b" surfaceScale="4" diffuseConstant="1.2" lighting-color="#fff" result="d0"><feDistantLight azimuth="235" elevation="55"/></feDiffuseLighting><feComponentTransfer in="d0" result="d"><feFuncR type="linear" slope=".45" intercept=".6"/><feFuncG type="linear" slope=".45" intercept=".6"/><feFuncB type="linear" slope=".45" intercept=".6"/></feComponentTransfer><feComposite in="d" in2="SourceAlpha" operator="in" result="dl"/><feBlend in="SourceGraphic" in2="dl" mode="multiply" result="m"/><feSpecularLighting in="b" surfaceScale="4" specularConstant=".16" specularExponent="14" lighting-color="#fff" result="s"><feDistantLight azimuth="235" elevation="55"/></feSpecularLighting><feComposite in="s" in2="SourceAlpha" operator="in" result="sl"/><feComposite in="m" in2="sl" operator="arithmetic" k1="0" k2="1" k3="1" k4="0"/></filter></defs></svg>');
 const root = document.createElement('div'); root.id = 'llpet';
 root.innerHTML = '<div class="pp-bub"></div><div class="pp-sh"></div><div class="pp-flip"><div class="pp-body"></div></div><div class="pp-z">💤</div>';
 document.body.appendChild(root);
@@ -20585,7 +20612,7 @@ const panel = document.createElement('div'); panel.id = 'llpetPanel'; document.b
 const P = { x: 0, y: 0, tx: 0, ty: 0, st: 'idle', until: 0, dir: 1, drag: false, hidden: false, cb: null, taps: 0, nextChat: now() + 30000, lp: { x: 0, y: 0 }, toyX: 0, toyY: 0, toyWait: 0, playEnd: 0, followEnd: 0, rcool: 0, hunt: 0, pr: null, at: null, fearHide: 0, chaseEnd: 0 };
 const S = () => C.size, SW = () => Math.round(C.size * 1.4), W = () => innerWidth, H = () => innerHeight;
 const cX = x => Math.max(0, Math.min(W() - SW(), x)), cY = y => Math.max(0, Math.min(H() - S(), y));
-const place = () => { root.style.transform = 'translate3d(' + P.x + 'px,' + P.y + 'px,0)'; };
+const place = () => { const k = C.d3 ? 1 + (P.y / Math.max(1, H() - S()) - .5) * .2 : 1; root.style.transform = 'translate3d(' + P.x + 'px,' + P.y + 'px,0) scale(' + k.toFixed(3) + ')'; };   // farther up the screen = a touch smaller
 const setSt = (st, ms) => { P.st = st; P.until = ms ? now() + ms : 0; root.dataset.st = st; render(); };
 let poseKey = '', lastPose = '';
 function render() {
@@ -20840,7 +20867,7 @@ panel.innerHTML = '<div class="lp-h"><b>🐾 My Pet</b><button type="button" dat
  '<label class="lp-field"><span>Name</span><input type="text" id="lpName" maxlength="14"></label>' +
  '<label class="lp-field"><span>Behaviour</span><select id="lpMode"><option value="auto">🎲 Random (auto)</option><option value="follow">🏃 Follow me</option><option value="play">🎾 Play</option><option value="sleep">😴 Sleep</option><option value="hide">🙈 Hide &amp; seek</option></select></label>' +
  '<label class="lp-field"><span>Size</span><select id="lpSize"><option value="44">Tiny</option><option value="60">Small</option><option value="84">Medium</option><option value="120">Big</option></select></label>' +
- '</div><div class="lp-c"><div class="lp-sec">Options</div><div class="lp-checks"><label><input type="checkbox" id="lpTalk"> Talk bubbles</label><label><input type="checkbox" id="lpVoice"> Voice</label><label><input type="checkbox" id="lpTrail"> Paw prints</label><label><input type="checkbox" id="lpPath"> Show path</label><label><input type="checkbox" id="lpChat"> Chatty</label></div>' +
+ '</div><div class="lp-c"><div class="lp-sec">Options</div><div class="lp-checks"><label><input type="checkbox" id="lpTalk"> Talk bubbles</label><label><input type="checkbox" id="lpVoice"> Voice</label><label><input type="checkbox" id="lpTrail"> Paw prints</label><label><input type="checkbox" id="lpPath"> Show path</label><label><input type="checkbox" id="lpChat"> Chatty</label><label><input type="checkbox" id="lpD3"> 3D look</label></div>' +
  '<div class="lp-sec">Talk to your pet</div><div class="lp-say"><input type="text" id="lpSay" placeholder="Say something…"><button type="button" data-a="send" aria-label="Send">➤</button><button type="button" data-a="mic" id="lpMic" aria-label="Speak">🎤</button></div>' +
  '</div></div><div class="lp-play">' +
  '<div class="lp-sec">Play</div><div class="lp-acts"><button type="button" data-a="fact">💡 Fun fact</button><button type="button" data-a="play">🎾 Play now</button><button type="button" data-a="hide">🙈 Hide &amp; seek</button><button type="button" data-a="sleep">😴 Sleep</button><button type="button" data-a="come">📍 Come here</button><button type="button" data-a="roll">🔄 Roll over</button><button type="button" data-a="hunt">🎯 Hunt</button><button type="button" data-a="face">👀 Look at me</button><button type="button" data-a="scare">😱 Scare it</button></div>' +
@@ -20848,10 +20875,10 @@ panel.innerHTML = '<div class="lp-h"><b>🐾 My Pet</b><button type="button" dat
  '<div class="lp-foot"><span id="lpScore"></span><button type="button" data-a="resetbtn">↺ Reset button spot</button></div>' +
  '<small class="lp-help">Drag the 🐾 button or pet to move it (touch: long-press the pet first). Button hidden? Double-tap the pet or use Settings → 🐾 Pet.</small></div>';
 function upd() {
-  root.style.setProperty('--s', S() + 'px'); root.style.setProperty('--w', SW() + 'px'); root.dataset.an = C.a; poseKey = ''; render(); root.style.display = C.show ? '' : 'none';
+  root.style.setProperty('--s', S() + 'px'); root.style.setProperty('--w', SW() + 'px'); root.dataset.an = C.a; root.classList.toggle('d3', !!C.d3); { const f = document.getElementById('llp3d'); if (f) { f.querySelector('feGaussianBlur').setAttribute('stdDeviation', Math.max(1.2, C.size * .05).toFixed(2)); f.querySelectorAll('feDiffuseLighting,feSpecularLighting').forEach(n => n.setAttribute('surfaceScale', (C.size * .03).toFixed(2))); } } poseKey = ''; render(); root.style.display = C.show ? '' : 'none';
   panel.querySelectorAll('[data-an]').forEach(b => b.classList.toggle('on', b.dataset.an === C.a));
   $('lpName').value = C.name; $('lpMode').value = C.mode; $('lpSize').value = String(C.size);
-  [['lpTalk', 'talk'], ['lpVoice', 'voice'], ['lpTrail', 'trail'], ['lpPath', 'path'], ['lpChat', 'chatty']].forEach(([id, k]) => { $(id).checked = !!C[k]; });
+  [['lpTalk', 'talk'], ['lpVoice', 'voice'], ['lpTrail', 'trail'], ['lpPath', 'path'], ['lpChat', 'chatty'], ['lpD3', 'd3']].forEach(([id, k]) => { $(id).checked = !!C[k]; });
   $('lpOn').checked = !!C.show; $('lpOnT').textContent = C.show ? 'ON' : 'OFF'; $('lpBtn').checked = !!C.btn; $('lpBtnT').textContent = C.btn ? 'ON' : 'OFF'; btn.classList.toggle('gone', !C.btn); { const a = $('setPetOn'), b = $('setPetBtn'); if (a) a.checked = !!C.show; if (b) b.checked = !!C.btn; } placeBtn(); if (panel.classList.contains('show')) placePanel(); panel.classList.toggle('pet-off', !C.show); btn.classList.toggle('off', !C.show); btn.title = C.show ? 'Pet options' : 'Pet is OFF: tap to open options and switch it on'; if (!C.show) toy.style.display = 'none';
   cv.style.display = C.path ? 'block' : 'none'; $('lpScore').textContent = '🏆 Hide & seek found: ' + C.found;
 }
@@ -20922,7 +20949,7 @@ $('lpSay').addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
 $('lpName').addEventListener('input', e => { C.name = e.target.value.trim().slice(0, 14) || 'Tiny'; save(); });
 $('lpMode').addEventListener('change', e => setMode(e.target.value));
 $('lpSize').addEventListener('change', e => { C.size = +e.target.value; save(); upd(); P.x = cX(P.x); P.y = cY(P.y); });
-[['lpTalk', 'talk'], ['lpVoice', 'voice'], ['lpTrail', 'trail'], ['lpPath', 'path'], ['lpChat', 'chatty']].forEach(([id, k]) => $(id).addEventListener('change', e => { C[k] = e.target.checked ? 1 : 0; save(); upd(); if (k === 'path' && !C.path) cx.clearRect(0, 0, cv.width, cv.height); }));
+[['lpTalk', 'talk'], ['lpVoice', 'voice'], ['lpTrail', 'trail'], ['lpPath', 'path'], ['lpChat', 'chatty'], ['lpD3', 'd3']].forEach(([id, k]) => $(id).addEventListener('change', e => { C[k] = e.target.checked ? 1 : 0; save(); upd(); if (k === 'd3') place(); if (k === 'path' && !C.path) cx.clearRect(0, 0, cv.width, cv.height); }));
 const rs = () => { cv.width = innerWidth; cv.height = innerHeight; P.x = cX(P.x); P.y = cY(P.y); placeBtn(); if (panel.classList.contains('show')) placePanel(); };
 addEventListener('resize', rs); rs();
 
