@@ -16324,21 +16324,55 @@ const MCP = (() => {
     async function warm() {
       if (st.warming || st.embState !== 'ready') return; st.warming = true;
       try {
-        if (!st.vecs.size) { const saved = await idbGet('vecs:' + (st.modelTag || 'x')); if (saved) saved.forEach(([h, v]) => st.vecs.set(h, v)); }
+        if (!st.vecs.size) { const saved = await idbGet('vecs2:' + (st.modelTag || 'x')); if (saved) saved.forEach(([h, v]) => st.vecs.set(h, v)); }
         const need = docs().filter(d => !st.vecs.has(hash(d.text))); st.todo = need.length;
         for (let i = 0; i < need.length; i++) { try { st.vecs.set(hash(need[i].text), await embed(need[i].text, false)); } catch (e) { st.embWhy = String(e.message || e).slice(0, 120); break; } st.todo = need.length - i - 1; if (i % 25 === 24) await new Promise(r => setTimeout(r, 20)); }
-        await idbSet('vecs:' + (st.modelTag || 'x'), [...st.vecs.entries()]);
+        await idbSet('vecs2:' + (st.modelTag || 'x'), [...st.vecs.entries()]);
       } finally { st.warming = false; }
     }
     /* ---- loaders (MediaPipe web SDKs from jsDelivr; model = Hugging Face URL or the local .litertlm you pick) ---- */
     const baseOf = async src => src instanceof Blob ? { modelAssetBuffer: new Uint8Array(await src.arrayBuffer()) } : { modelAssetPath: src || HF };
+    /* WebGPU retry ladder: the MediaPipe library always asks for 16-bit maths (shader-f16) when the chip offers it, which gives equal scores on some phones.
+       Try normal first; if the model fails its check, create it again with that feature hidden so it computes in 32-bit. */
+    const GPU_MODES = [{ name: 'normal', hide: [] }, { name: '32-bit maths', hide: ['shader-f16'] }, { name: '32-bit, no subgroups', hide: ['shader-f16', 'subgroups'] }];
+    let gpuQueue = Promise.resolve();
+    function gpuLadder(attempt, modes = GPU_MODES) {
+      const job = gpuQueue.then(async () => {
+        let last; const tried = [];
+        for (const m of modes) {
+          const proto = window.GPUAdapter && window.GPUAdapter.prototype, orig = proto && proto.requestDevice;
+          if (m.hide.length && !orig) break;
+          try {
+            if (m.hide.length) proto.requestDevice = function (d = {}) { return orig.call(this, { ...d, requiredFeatures: [...(d.requiredFeatures || [])].filter(f => !m.hide.includes(f)) }); };
+            if (window.Module) window.Module.preinitializedWebGPUDevice = undefined;      // otherwise the library reuses the previous device
+            await attempt(); return m.name;
+          } catch (e) { last = e; tried.push(m.name); }
+          finally { if (orig) proto.requestDevice = orig; }
+        }
+        const err = new Error(String(last && last.message || last).slice(0, 150) + (tried.length > 1 ? ' (tried: ' + tried.join(', ') + ')' : '')); throw err;
+      });
+      gpuQueue = job.catch(() => {}); return job;
+    }
+    async function gpuName() { try { const a = await navigator.gpu.requestAdapter(), i = a.info || {}; return [i.vendor, i.architecture].filter(Boolean).join(' ') + (a.features.has('shader-f16') ? ' f16' : ''); } catch (e) { return navigator.gpu ? 'unknown GPU' : 'no WebGPU'; } }
+    async function modelBlob(src) {                 // download once, keep on the phone, reuse for every retry and reload
+      if (src instanceof Blob) return src;
+      const url = src || HF; let c = null; try { c = await caches.open('ll-brain-models'); const hit = await c.match(url); if (hit) return await hit.blob(); } catch (e) {}
+      const r = await fetch(url); if (!r.ok) throw new Error('Model download failed (HTTP ' + r.status + ')');
+      const b = await r.blob(); try { await c.put(url, new Response(b)); } catch (e) {} return b;
+    }
     async function loadEmb(src) {
       if (st.embState === 'loading') return; st.embState = 'loading'; st.embWhy = '';
       try {
         const { UniversalEmbedder, FilesetResolver } = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-retrieval@latest/+esm');
         const fs = await FilesetResolver.forRetrievalTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-retrieval@latest/wasm');
-        st.emb = await UniversalEmbedder.createFromOptions(fs, { baseOptions: await baseOf(src) });
-        st.modelTag = src instanceof Blob ? (src.name || 'file') + src.size : 'hf270'; st.embState = 'ready'; warm();
+        const blob = await modelBlob(src);
+        st.modelTag = src instanceof Blob ? (src.name || 'file') + src.size : 'hf270';
+        st.embMode = await gpuLadder(async () => {
+          st.emb = await UniversalEmbedder.createFromOptions(fs, { baseOptions: { modelAssetBuffer: blob.stream().getReader() } });
+          const va = await embed('I love eating ripe mangoes.', false), vb = await embed('The car engine will not start.', false), c = cos(va, vb);
+          if (!va.length || !va.some(x => x) || !Number.isFinite(c) || c > 0.9999) { try { st.emb.close(); } catch (e) {} st.emb = null; throw new Error('Same result for any text. Keyword search stays active.'); }
+        });
+        st.modelTag += ':' + st.embMode; st.embState = 'ready'; warm();
       } catch (e) { st.embState = 'error'; st.embWhy = String(e.message || e).slice(0, 220); }
     }
     function schema() {
@@ -16350,14 +16384,27 @@ const MCP = (() => {
         { id: 'tab', type: 'choice', prompt: 'Which tab is it about?', normalizePrior: true, options: tabs },
         { id: 'entity', type: 'choice', prompt: 'Which kind of saved item?', normalizePrior: true, options: ents }] };
     }
+    const LAYA = 'https://huggingface.co/litert-community/MediaPipe-DecisionMaker-Laya/resolve/main/laya_s256.task';
+    const flat = v => v.length > 1 && (v.some(x => !Number.isFinite(x)) || Math.max(...v) - Math.min(...v) < 0.001);      // every option equal = the model did not really read the text
     async function loadDM(src) {
       if (st.dmState === 'loading') return; st.dmState = 'loading'; st.dmWhy = '';
+      const name = src instanceof Blob ? (src.name || 'file') : (src || 'hf270'), laya = /laya/i.test(name);
+      let dm = null;
       try {
+        try { st.dm?.close(); } catch (e) {} st.dm = null;
         const { DecisionMaker, FilesetResolver } = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-decision@1.4.0/+esm');
         const fs = await FilesetResolver.forDecisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-decision@1.4.0/wasm'), sc = schema();
-        st.dm = await DecisionMaker.createFromOptions(fs, { baseOptions: await baseOf(src), maxNumTokens: 512, schema: sc });
-        await st.dm.prewarm(sc); st.modelTag4dm = src instanceof Blob ? src.name : 'hf270'; st.dmState = 'ready';
-      } catch (e) { st.dmState = 'error'; st.dmWhy = String(e.message || e).slice(0, 220); }
+        const blob = laya && !(src instanceof Blob) ? null : await modelBlob(src);
+        st.dmMode = await gpuLadder(async () => {
+          const base = blob ? { modelAssetBuffer: blob.stream().getReader() } : { modelAssetPath: src };
+          if (laya) base.delegate = 'CPU';                      // Laya .task runs on the processor; the EmbeddingGemma .litertlm files only run on the graphics chip
+          dm = await DecisionMaker.createFromOptions(fs, { baseOptions: base, ...(blob ? { modelAssetSize: blob.size } : {}), maxNumTokens: 256, schema: sc });
+          const t = await dm.evaluateChoice('I love eating ripe mangoes.', { instructions: laya ? 'What is the message about?' : '', criteria: { a: 'fruit and food', b: 'a car engine that will not start', c: 'repaying a bank loan' } });
+          if (flat(Object.values(t.probabilities || {}))) { try { dm.close(); } catch (e) {} dm = null; throw new Error('Same score for every option, so this model does not work here.'); }
+          await dm.prewarm(sc);
+        }, laya ? GPU_MODES.slice(0, 1) : GPU_MODES);
+        st.dm = dm; st.modelTag4dm = name; st.dmState = 'ready';
+      } catch (e) { try { dm?.close(); } catch (x) {} st.dmState = 'error'; st.dmWhy = String(e.message || e).slice(0, 220) + (laya ? '' : ' · GPU: ' + await gpuName()); }
     }
     const maxP = p => Array.isArray(p) ? Math.max(...p.map(x => typeof x === 'number' ? x : (x && (x.probability ?? x[1]) || 0))) : p && typeof p === 'object' ? Math.max(...Object.values(p).map(Number)) : 0;
     async function dmGuess(q) {                       // zero-decoding classification: one forward pass, calibrated probabilities
@@ -16371,7 +16418,7 @@ const MCP = (() => {
     }
     const aiFirst = () => { try { return localStorage.getItem('llb_aif') !== '0'; } catch (e) { return true; } };
     const count = tab => docs().filter(d => d.tab === tab).length;
-    return { aiFirst, count, tier, prof, capLine, retrieve, recallSync, loadEmb, loadDM, warm, status, dmGuess, st, HF, dmReady: () => st.dmState === 'ready', embReady: () => st.embState === 'ready' };
+    return { flat, LAYA, aiFirst, count, tier, prof, capLine, retrieve, recallSync, loadEmb, loadDM, warm, status, dmGuess, st, HF, dmReady: () => st.dmState === 'ready', embReady: () => st.embState === 'ready' };
   })();
   window.LLBRAIN = BRAIN;
 
@@ -21134,7 +21181,7 @@ requestAnimationFrame(tick);
   #llDm{position:fixed;left:0;right:0;top:var(--llvt,0px);height:var(--llvh,100vh);z-index:100000;display:none;background:var(--bg,#111827);color:var(--text,#fff);flex-direction:column}
   #llDm.show{display:flex}
   #llDm header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border)}#llDm header b{flex:1}
-  #llDm .tabs{display:flex;gap:6px;overflow-x:auto;padding:8px 12px;flex:0 0 auto}
+  #llDm .tabs{display:flex;gap:6px;flex-wrap:wrap;padding:8px 12px;flex:0 0 auto}
   #llDm button{font:inherit;font-size:12.5px;padding:7px 12px;border-radius:999px;border:1px solid var(--border);background:var(--bg3);color:var(--text);cursor:pointer;white-space:nowrap}
   #llDm button.on,#llDm button.pri{border-color:var(--accent);background:var(--accent);color:#fff}#llDm button:disabled{opacity:.5}
   #llDm .body{flex:1;overflow:auto;padding:4px 12px 24px;max-width:760px;width:100%;box-sizing:border-box;margin:0 auto}
@@ -21224,7 +21271,7 @@ requestAnimationFrame(tick);
     if (kind !== 'area') i.type = kind || 'text'; Object.assign(i, attrs || {}); i.value = obj[key] ?? '';
     i.oninput = () => { obj[key] = i.value; save(); }; l.appendChild(i); parent.appendChild(l); return i;
   };
-  const modelText = () => { const B = window.LLBRAIN; if (!B) return 'Chat is still starting…'; const s = B.st.dmState; return s === 'ready' ? '✅ Decision model ready' : s === 'loading' ? '⏳ Loading decision model…' : s === 'error' ? '❌ ' + B.st.dmWhy : 'Decision model not loaded. Download it once, or pick the .litertlm / .task file from your phone.'; };
+  const modelText = () => { const B = window.LLBRAIN; if (!B) return 'Chat is still starting…'; const s = B.st.dmState; return s === 'ready' ? '✅ Decision model ready' + (B.st.dmMode && B.st.dmMode !== 'normal' ? ' (' + B.st.dmMode + ')' : '') : s === 'loading' ? '⏳ Loading decision model…' : s === 'error' ? '❌ ' + B.st.dmWhy : 'Decision model not loaded. Download it once, or pick the .litertlm / .task file from your phone.'; };
   async function load(src) {
     const B = window.LLBRAIN; if (!B) return; const p = B.loadDM(src); statusEl.textContent = modelText(); await p; statusEl.textContent = modelText();
   }
@@ -21232,9 +21279,9 @@ requestAnimationFrame(tick);
     panel.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.m === D.mode));
     body.textContent = '';
     statusEl = el('div', 'st', modelText()); body.appendChild(statusEl);
-    const mr = el('div', 'row'), dl = el('button', null, '⬇️ Download model'), pick = el('button', null, '📁 Pick model file'), file = document.createElement('input');
+    const mr = el('div', 'row'), dl = el('button', null, '⬇️ EmbeddingGemma (WebGPU)'), ly = el('button', null, '⬇️ Phone model: Laya (CPU, 678 MB)'), pick = el('button', null, '📁 Pick model file'), file = document.createElement('input');
     file.type = 'file'; file.accept = '.litertlm,.task'; file.hidden = true; file.onchange = () => { if (file.files[0]) load(file.files[0]); };
-    dl.onclick = () => load(); pick.onclick = () => file.click(); mr.append(dl, pick, file); body.appendChild(mr);
+    dl.onclick = () => load(); ly.onclick = () => load(window.LLBRAIN && LLBRAIN.LAYA); pick.onclick = () => file.click(); mr.append(ly, dl, pick, file); body.appendChild(mr);
     field(body, 'Input text (what should be judged)', D, 'input', 'area', { rows: 3 });
     if (D.mode === 'boolean') { const q = D.boolean; field(body, 'Condition (true or false?)', q, 'condition'); field(body, 'What "true" looks like (optional)', q, 'yes'); field(body, 'What "false" looks like (optional)', q, 'no'); field(body, 'Threshold 0 to 1', q, 'threshold', 'number', { min: 0, max: 1, step: 0.05 }); }
     if (D.mode === 'choice') { field(body, 'Question', D.choice, 'prompt'); field(body, 'Options, one per line  (name: description)', D.choice, 'options', 'area', { rows: 5 }); }
@@ -21254,13 +21301,13 @@ requestAnimationFrame(tick);
     const ex = el('button', null, '✨ Fill example'); ex.onclick = () => { D.input = EX.input; D[D.mode] = JSON.parse(JSON.stringify(EX[D.mode])); save(); render(); };
     const cl = el('button', null, 'Clear'); cl.onclick = () => { D.input = ''; D[D.mode] = blank()[D.mode]; save(); render(); };
     act.append(runBtn, ex, cl); body.appendChild(act);
-    body.appendChild(el('div', 'st', 'With EmbeddingGemma the answer comes from comparing your text with the option descriptions, so describe each option well. The question line is not used for Choice and Score.'));
+    body.appendChild(el('div', 'st', 'Describe each option well. With EmbeddingGemma the question line is not used for Choice and Score. For a saved Laya file, use Pick model file so it is not downloaded again.'));
     resultEl = el('div'); body.appendChild(resultEl); runBtn.onclick = run;
   }
   function show(results, ms) {
     resultEl.textContent = '';
     results.forEach(r => {
-      const c = el('div', 'res'); c.appendChild(el('div', null, r.title)); const a = el('b', null, '→ ' + r.answer); a.style.fontSize = '18px'; c.appendChild(a); if (r.note) c.appendChild(el('div', 'st', r.note));
+      const c = el('div', 'res'); if (window.LLBRAIN && LLBRAIN.flat(r.probs.map(x => x[1]))) { r.answer = 'No decision'; r.note = 'All options got the same score: the model is not working on this phone. Load the Laya (CPU) model.'; } c.appendChild(el('div', null, r.title)); const a = el('b', null, '→ ' + r.answer); a.style.fontSize = '18px'; c.appendChild(a); if (r.note) c.appendChild(el('div', 'st', r.note));
       r.probs.forEach(([k, p]) => { const row = el('div', 'bar'), w = el('div'), i = el('i'); i.style.width = Math.round(p * 100) + '%'; w.appendChild(i); row.append(el('span', null, k), w, el('em', null, Math.round(p * 100) + '%')); c.appendChild(row); });
       resultEl.appendChild(c);
     });
