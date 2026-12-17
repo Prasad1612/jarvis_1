@@ -23,6 +23,8 @@ const MODELS = {
          url: 'https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm' },
   q35: { engine: 'litertlm', label: 'Qwen3.5-0.8B · WebGPU (LiteRT-LM, int8, experimental)', file: 'll-model-qwen35-int8.litertlm', ext: 'litertlm', mb: 965, strip: true, ctx: 2048,
          url: 'https://huggingface.co/litert-community/Qwen3.5-0.8B/resolve/main/Qwen3.5-0.8B_int8.litertlm' },
+  gr: { engine: 'litertlm', label: 'Granite 4.0 H 350M · WebGPU (LiteRT-LM, int8 GPU)', file: 'll-model-granite.litertlm', ext: 'litertlm', mb: 481, ctx: 2048,   // IBM, Apache 2.0, tool calling; the _int8_gpu file is the GPU build (the plain _int8 / _fp16 files are CPU-only)
+         url: 'https://huggingface.co/litert-community/granite-4.0-h-350m/resolve/main/granite-4.0-h-350m_int8_gpu.litertlm' },
   e2bg: { engine: 'wllama3', label: 'Gemma 4 E2B · CPU (GGUF)', file: 'll-model-e2b.gguf', ext: 'gguf', mb: 3200, rich: true, url: '' },   // import a Gemma 4 E2B .gguf (Q4_K_M ~3.2 GB); wllama 3.x knows the gemma4 architecture
   srv: { engine: 'server', label: 'Gemma 4 E2B · Phone server', file: '', ext: null, mb: 0, rich: true, noFile: true },   // no file in the browser: talks to llama-server running natively on the phone (Termux)
   e2b: { engine: 'litertlm', label: 'Gemma 4 E2B · WebGPU', file: 'll-model.litertlm', ext: 'litertlm', mb: 2500, full: true,   // full = thinking, image, audio, video, MTP
@@ -440,7 +442,7 @@ async function importFile(file) {
   if (/embed/i.test(file.name)) throw new Error('"' + file.name + '" is an EmbeddingGemma (embedding / decision) model. It scores options but cannot chat, so it cannot be the assistant model. Pick a Gemma 3 270M chat file instead (.gguf works on every device; a Gemma 4 E2B .gguf is accepted too).');
   let id = Object.keys(MODELS).find(k => MODELS[k].ext === ext);
   if (ext === 'task' && /qwen/i.test(file.name)) id = 'qwn';
-  if (ext === 'litertlm') id = /270m/i.test(file.name) ? 'lrt' : /qwen3[._ -]?5/i.test(file.name) ? 'q35' : /qwen3/i.test(file.name) ? 'q3' : 'e2b';
+  if (ext === 'litertlm') id = /granite/i.test(file.name) ? 'gr' : /270m/i.test(file.name) ? 'lrt' : /qwen3[._ -]?5/i.test(file.name) ? 'q35' : /qwen3/i.test(file.name) ? 'q3' : 'e2b';
   if (ext === 'gguf' && (/e2b|e4b|gemma[-_ .]?4/i.test(file.name) || file.size > 1.2e9)) id = 'e2bg';      // Gemma 4 E2B .gguf -> wllama 3 adapter (270M .gguf keeps the old one)
   if (!id) throw new Error('Unsupported file type .' + ext + ' (use .gguf, .task or .litertlm)');
   const m = MODELS[id]; delete DIRECT[m.file];
@@ -480,6 +482,26 @@ async function deleteAll() {
   resetBad();
 }
 function resetBad() { for (const id in MODELS) { ls.del('bad2_' + id); ls.del('ok2_' + id); ls.del('crash_' + id); } }
+/* Small models often wrap JSON in prose / code fences, add trailing commas or use single quotes. Returns the parsed value or null. */
+function repairJSON(text) {
+  let t = String(text || '').replace(/<\/?(?:thinking|think|answer|tool_call)>/g, ' ').replace(/```(?:json)?/gi, ' ');
+  const tryParse = x => { try { return JSON.parse(x); } catch { return undefined; } };
+  for (let i = 0; i < t.length; i++) {
+    const open = t[i]; if (open !== '{' && open !== '[') continue;
+    const close = open === '{' ? '}' : ']'; let depth = 0, str = false, q = '';
+    for (let j = i; j < t.length; j++) {
+      const c = t[j];
+      if (str) { if (c === '\\') j++; else if (c === q) str = false; continue; }
+      if (c === '"' || c === "'") { str = true; q = c; continue; }
+      if (c === open) depth++; else if (c === close && --depth === 0) {
+        let cand = t.slice(i, j + 1), v = tryParse(cand);
+        if (v === undefined) { cand = cand.replace(/,\s*([}\]])/g, '$1').replace(/([{,]\s*)([A-Za-z_][\w-]*)\s*:/g, '$1"$2":').replace(/'([^'\\]*)'/g, '"$1"').replace(/\bNone\b/g, 'null').replace(/\bTrue\b/g, 'true').replace(/\bFalse\b/g, 'false'); v = tryParse(cand); }
+        if (v !== undefined) return v; break;
+      }
+    }
+  }
+  return null;
+}
 function register(id, def) { MODELS[id] = def; }
 
 
@@ -531,7 +553,7 @@ const MEDIA = {
   }
 };
 
-window.LLAI = { MODELS, saved, abort, load, unload, generate, importFile, info, selfTest, deleteAll, resetBad, register, caps, hooks: H,
+window.LLAI = { repairJSON, MODELS, saved, abort, load, unload, generate, importFile, info, selfTest, deleteAll, resetBad, register, caps, hooks: H,
   get loaded() { return !!S.h; }, get ctx() { return S.ctx; }, get active() { return S.id ? MODELS[S.id] : null; },
   get activeId() { return S.id; }, get features() { return { ...(S.feat || {}), rich: !!(S.h && S.h.rich) }; }, get thought() { return S.thought; }, media: MEDIA,
   mtpLine() {                                                           // did speculative decoding really run? (counters arrive with the last chunk of a turn)
