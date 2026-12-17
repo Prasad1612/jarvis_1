@@ -14788,7 +14788,7 @@ async function doLoad(then) {
 }
 async function importPicked(f) {
   useModel();
-  try { hooks(); navigator.storage?.persist?.(); await LLAI.unload(); const id = await LLAI.importFile(f); cfg.eng2 = id; SS('eng2', id); $('llAiEng').value = id;
+  try { hooks(); navigator.storage?.persist?.(); await LLAI.unload(); const id = await LLAI.importFile(f, cfg.eng2); cfg.eng2 = id; SS('eng2', id); $('llAiEng').value = id;
     const kept = await LLAI.saved(id).catch(() => null), per = await (navigator.storage?.persisted?.() ?? false);
     remember({ id, name: f.name, size: f.size, via: 'file', kept: !!kept }); loadOK = true; await load();
     say(`✅ Loaded ${f.name} (${fmtMB(f.size)}). ` + (kept ? 'Saved inside the app' + (per ? ' (protected from auto-clean)' : '') + ': next time it only asks "Load now?", no file picking.' : '⚠️ This browser would not keep a copy, so you may need to pick the file again.'), 'sys'); idle(); }

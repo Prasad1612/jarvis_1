@@ -437,12 +437,26 @@ async function generate(messages, o = {}, _retry) {
   }
   throw new Error(fmtErr(failed));
 }
-async function importFile(file) {
+async function importFile(file, hint) {
   const ext = (file.name.split('.').pop() || '').toLowerCase();
   if (/embed/i.test(file.name)) throw new Error('"' + file.name + '" is an EmbeddingGemma (embedding / decision) model. It scores options but cannot chat, so it cannot be the assistant model. Pick a Gemma 3 270M chat file instead (.gguf works on every device; a Gemma 4 E2B .gguf is accepted too).');
   let id = Object.keys(MODELS).find(k => MODELS[k].ext === ext);
   if (ext === 'task' && /qwen/i.test(file.name)) id = 'qwn';
-  if (ext === 'litertlm') id = /granite/i.test(file.name) ? 'gr' : /270m/i.test(file.name) ? 'lrt' : /qwen3[._ -]?5/i.test(file.name) ? 'q35' : /qwen3/i.test(file.name) ? 'q3' : 'e2b';
+  if (ext === 'litertlm') {
+    const n = file.name, mb = file.size / 1048576;
+    // 1) the filename, 2) the engine the user picked in the dropdown (hint), 3) the file size. Never fall back to E2B for a small file.
+    if (/granite|ibm|h-?350m/i.test(n)) id = 'gr';
+    else if (/qwen3[._ -]?5/i.test(n)) id = 'q35';
+    else if (/qwen3/i.test(n)) id = 'q3';
+    else if (/gemma[-_ .]?4|e2b|e4b/i.test(n)) id = 'e2b';
+    else if (/270m/i.test(n)) id = 'lrt';
+    else if (hint && MODELS[hint] && MODELS[hint].ext === 'litertlm' && hint !== 'e2b' && mb < 1200) id = hint;
+    else if (mb > 1500) id = 'e2b';
+    else if (mb > 800) id = 'q35';
+    else if (mb > 420) id = 'gr';       // ~481 MB Granite 4.0 H 350M
+    else if (mb > 320) id = 'q3';
+    else id = 'lrt';
+  }
   if (ext === 'gguf' && (/e2b|e4b|gemma[-_ .]?4/i.test(file.name) || file.size > 1.2e9)) id = 'e2bg';      // Gemma 4 E2B .gguf -> wllama 3 adapter (270M .gguf keeps the old one)
   if (!id) throw new Error('Unsupported file type .' + ext + ' (use .gguf, .task or .litertlm)');
   const m = MODELS[id]; delete DIRECT[m.file];
