@@ -14819,7 +14819,7 @@ async function askLoad(then, why) {                // never loads by itself: sho
   const opts = [{ label: '⬇️ Download', fn: () => doLoad(then) }, { label: '📁 Pick file', fn: pickModel }];
   if (h) opts.unshift({ label: '🔗 Re-link ' + (rm?.name || 'saved file'), fn: async () => { try { if ((await h.requestPermission({ mode: 'read' })) !== 'granted') throw new Error('Permission not given'); await importPicked(await h.getFile()); if (then) await then(); } catch (e) { say('❌ ' + fmtErr(e), 'sys'); } } });
   opts.push({ label: '❌ Not now', fn: () => say('OK, not loading.', 'sys') });
-  choice(`${head}No model is saved on this device yet. Download needs about ${cfg.eng2 === 'e2b' ? '2.5 GB' : cfg.eng2 === 'e2bg' ? '3.2 GB' : '280 MB'}, or pick a .gguf/.task/.litertlm file from your device.`, opts, 'sys');
+  choice(`${head}No model is saved on this device yet. Download needs about ${cfg.eng2 === 'e2b' ? '2.5 GB' : cfg.eng2 === 'e2bg' ? '3.2 GB' : cfg.eng2 === 'qwn' ? '547 MB' : cfg.eng2 === 'q3' ? '343 MB' : cfg.eng2 === 'q35' ? '487 MB' : '280 MB'}, or pick a .gguf/.task/.litertlm file from your device.`, opts, 'sys');
 }
 async function startAsk(force) {                   // once per app start: if a model was ever loaded here, only ASK (Load now / Not now)
   if ((asked && !force) || !cfg.on || !cfg.smart || window.NativeLLM || useGem() || !window.LLAI || window.LLAI.loaded || loadOK) return; asked = true;
@@ -17158,6 +17158,9 @@ function ui() {
      <option value="cpu">Gemma 3 270M · CPU (phone and desktop, ~278 MB)</option>
      <option value="gpu">Gemma 3 270M · WebGPU .task (HF token or file)</option>
      <option value="lrt">Gemma 3 270M · LiteRT-LM (experimental, HF token or file)</option>
+     <option value="qwn">Qwen2.5 0.5B &middot; WebGPU .task (~547 MB, no thinking)</option>
+     <option value="q3">Qwen3-0.6B &middot; LiteRT-LM (~343 MB, thinking off)</option>
+     <option value="q35">Qwen3.5-0.8B &middot; LiteRT-LM (~487 MB, experimental)</option>
      <option value="e2bg">Gemma 4 E2B · GGUF (desktop CPU only · not for phones)</option>
      <option value="e2b">Gemma 4 E2B · LiteRT-LM (thinking, picture, audio, video, MTP · ~2.5 GB · desktop)</option>
      <option value="srv">Gemma 4 E2B · Phone server (OlliteRT app or llama.cpp · best for phones)</option>
