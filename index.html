@@ -16396,7 +16396,8 @@ const MCP = (() => {
     async function dmSelfTest(dm, laya) {
       const t = await dm.evaluateChoice('I love eating ripe mangoes.', { instructions: laya ? 'What is the message about?' : '', criteria: { a: 'fruit and food', b: 'a car engine that will not start', c: 'repaying a bank loan' } });
       const pv = Object.values(t.probabilities || {}).map(Number);
-      if (flat(pv) || t.selectedKey !== 'a') throw new Error('Choice test failed (all options got the same score).');
+      if (flat(pv)) throw new Error('Choice test failed: all options got the same score (' + pv.map(x => Math.round(x * 100) + '%').join('/') + ').');
+      if (t.selectedKey !== 'a') throw new Error('Choice test failed: wrong answer "' + t.selectedKey + '" (' + pv.map(x => Math.round(x * 100) + '%').join('/') + '), so the vectors are wrong on this device.');
       const cond = { condition: 'The text is about food or eating.', threshold: 0.5 };
       const y = (await dm.evaluateBoolean('I love eating ripe mangoes.', cond)).probabilityTrue, n = (await dm.evaluateBoolean('The car engine will not start.', cond)).probabilityTrue;
       if (!Number.isFinite(y) || !Number.isFinite(n) || y - n < 0.05) throw new Error('Boolean test failed (true/false scores are equal).');
@@ -16439,9 +16440,9 @@ const MCP = (() => {
        This small decision layer gives the same methods the app already calls (evaluateChoice / evaluateBoolean / classify / prewarm / close). ---- */
     const LDM_PFX = 'task: classification | text: ', LDM_T = 0.045;        // EmbeddingGemma's calibrated softmax temperature (Google: about 0.045)
     const LDM_NEUTRAL = ['The weather is nice today.', 'Please let me know what you think.', 'This is a short note.'];
-    async function makeLiteDM(model) {
+    async function makeLiteDM(model, cpu) {
       const LM = await import('https://cdn.jsdelivr.net/npm/@litert-lm/core@0.20.1/+esm'), { EmbeddingEngine } = LM, BK = LM.Backend || { CPU: 2, GPU: 3 };
-      const eng = await EmbeddingEngine.create({ model, backend: BK.GPU, maxInputLength: 512 });
+      const eng = await EmbeddingEngine.create({ model, backend: cpu ? BK.CPU : BK.GPU, maxInputLength: 512 });
       const cache = new Map(); let closed = false;
       const emb = async t => {
         const k = String(t).trim(); if (cache.has(k)) return cache.get(k);
@@ -16472,29 +16473,34 @@ const MCP = (() => {
         classify: async text => {                                    // the router: every question of the schema in one go (the text is embedded once and cached)
           const out = {}; for (const qq of (schema().questions || [])) { const crit = {}; qq.options.forEach(o => crit[o.label] = o.description); const r = await choice(text, { criteria: crit, normalizePrior: !!qq.normalizePrior }); out[qq.id] = { label: r.selectedKey, selectedKey: r.selectedKey, confidence: r.confidence, probabilities: r.probabilities }; }
           return out; },
-        prewarm: async sc => { for (const qq of ((sc && sc.questions) || [])) for (const o of (qq.options || [])) await emb(o.description || o.label); await emb('N/A'); for (const n of LDM_NEUTRAL) await emb(n); },
+        prewarm: async sc => { if (!cpu) for (const qq of ((sc && sc.questions) || [])) for (const o of (qq.options || [])) await emb(o.description || o.label); await emb('N/A'); for (const n of LDM_NEUTRAL) await emb(n); },
         close: () => { if (closed) return; closed = true; try { eng.delete(); } catch (e) {} }
       };
     }
     async function loadDMLite(src, o = {}) {
       if (st.dmState === 'loading' && !o.force && Date.now() - (st.dmStart || 0) < 240000) return false; st.dmState = 'loading'; st.dmWhy = ''; st.dmStart = Date.now();
-      let dm = null; const sc = schema();
+      let dm = null; const sc = schema(), why = [];
       try {
         try { st.dm?.close(); } catch (e) {} st.dm = null;
-        if (!navigator.gpu) throw new Error('This model needs WebGPU, and this browser has none.');
         const url = (!src || typeof src === 'string') ? (src || HF) : null, blob = src instanceof Blob ? src : await modelBlob(src);
-        st.dmMode = await gpuLadder(async () => {
-          let lastE;
+        const attempt = async cpu => {
           for (const model of (url ? [blob, url] : [blob])) {        // the cached download first, then the plain address
-            try { st.dmProgress = 'starting EmbeddingGemma 2'; dm = await withTimeout(makeLiteDM(model), 180000, 'Loading the model'); await withTimeout(dmSelfTest(dm, false), 90000, 'The self-test'); await withTimeout(dm.prewarm(sc), 90000, 'Prewarm'); st.dmProgress = ''; return; }
-            catch (e) { lastE = e; try { dm && dm.close(); } catch (x) {} dm = null; if (/self-test|equal|same score|failed \(/i.test(String(e && e.message))) break; }
+            try { st.dmProgress = 'starting EmbeddingGemma 2 (' + (cpu ? 'CPU' : 'WebGPU') + ')'; dm = await withTimeout(makeLiteDM(model, cpu), cpu ? 240000 : 180000, 'Loading the model'); await withTimeout(dmSelfTest(dm, false), cpu ? 300000 : 90000, 'The self-test'); await withTimeout(dm.prewarm(sc), cpu ? 300000 : 90000, 'Prewarm'); st.dmProgress = ''; return; }
+            catch (e) { try { dm && dm.close(); } catch (x) {} dm = null; if (model === blob && url && !/self-test|same score|wrong answer|vectors are wrong/i.test(String(e && e.message))) { var lastE = e; continue; } throw e; }
           }
-          throw lastE;
-        });
-        st.dm = dm; st.modelTag4dm = HF; st.dmKey = 'lite'; st.dmName = o.label || 'EmbeddingGemma 2 (LiteRT-LM, WebGPU)'; st.dmState = 'ready';
+        };
+        let mode = '';
+        if (navigator.gpu && o.backend !== 'cpu') {
+          try { mode = 'WebGPU ' + await gpuLadder(() => attempt(false)); } catch (e) { why.push('WebGPU: ' + String(e.message || e).slice(0, 160)); st.dm = null; }
+        }
+        if (!dm) {                                                    // same EmbeddingGemma 2, computed on the processor: needs no GPU at all
+          try { await attempt(true); mode = 'CPU'; } catch (e) { why.push('CPU: ' + String(e.message || e).slice(0, 160)); }
+        }
+        if (!dm) throw new Error(why.join(' | '));
+        st.dmMode = mode; st.dm = dm; st.modelTag4dm = HF; st.dmKey = 'lite'; st.dmName = (o.label || 'EmbeddingGemma 2 (LiteRT-LM)').replace(/\(LiteRT-LM.*\)/, '(LiteRT-LM, ' + (mode.startsWith('CPU') ? 'CPU' : 'WebGPU') + ')'); st.dmState = 'ready';
         try { localStorage.setItem('llb_dm_ok', 'lite'); } catch (e) {}
         return true;
-      } catch (e) { try { dm?.close(); } catch (x) {} st.dmState = 'error'; st.dmProgress = ''; st.dmWhy = String(e.message || e).slice(0, 220) + ' · GPU: ' + await gpuName(); return false; }
+      } catch (e) { try { dm?.close(); } catch (x) {} st.dmState = 'error'; st.dmProgress = ''; st.dmWhy = String(e.message || e).slice(0, 380) + ' · GPU: ' + await gpuName(); return false; }
     }
 
     /* AUTO: tries EmbeddingGemma 2 first (LiteRT-LM engine, then MediaPipe), and only if both fail on this device falls back to a CPU model. Remembers what worked.
@@ -17115,6 +17121,7 @@ function ui() {
        <button type="button" class="llai-bb" data-a="emb-file">📁 Embedding (file)</button>
        <button type="button" class="llai-bb" data-a="dm-auto">⚡ Decision Maker (Auto: phone + desktop)</button>
        <button type="button" class="llai-bb" data-a="dm-lite">⬇️ Decision Maker (EmbeddingGemma 2 · LiteRT-LM)</button>
+       <button type="button" class="llai-bb" data-a="dm-lite-cpu">⬇️ Decision Maker (EmbeddingGemma 2 · LiteRT-LM, CPU only)</button>
        <button type="button" class="llai-bb" data-a="dm-hf">⬇️ Decision Maker (EmbeddingGemma 2 · MediaPipe)</button>
        <button type="button" class="llai-bb" data-a="dm-file">📁 Decision Maker (file)</button>
        <button type="button" class="llai-bb" data-a="warm">🔄 Re-index my data</button>
@@ -18458,7 +18465,7 @@ function toggleStickySettings() { const pg = document.getElementById('page-stick
   document.addEventListener('change',function(e){ if(e.target&&e.target.id==='llAiAIF'){ try{ localStorage.setItem('llb_aif', e.target.checked?'1':'0'); }catch(x){} } });
   document.addEventListener('click',function(e){
     var b=e.target.closest&&e.target.closest('.llai-bb'); if(!b||!window.LLBRAIN) return; var a=b.dataset.a, B=LLBRAIN;
-    if(a==='emb-hf') B.loadEmb(); else if(a==='dm-hf') B.loadDM(B.HF); else if(a==='dm-auto') B.loadDMAuto(); else if(a==='dm-lite') B.loadDMLite();
+    if(a==='emb-hf') B.loadEmb(); else if(a==='dm-hf') B.loadDM(B.HF); else if(a==='dm-auto') B.loadDMAuto(); else if(a==='dm-lite') B.loadDMLite(); else if(a==='dm-lite-cpu') B.loadDMLite(undefined,{backend:'cpu'});
     else if(a==='emb-file') pick(function(f){B.loadEmb(f);}); else if(a==='dm-file') pick(function(f){B.loadDM(f);});
     else if(a==='warm') B.warm();
     else if(a==='selftest') { var t=document.getElementById('llAiTxt'); if(t){ t.value='check'; t.dispatchEvent(new Event('input')); } var sb=document.getElementById('llAiGo'); if(sb) sb.click(); }
@@ -21390,7 +21397,7 @@ requestAnimationFrame(tick);
   };
   const modelText = () => { const B = window.LLBRAIN; if (!B) return 'Chat is still starting…'; const s = B.st.dmState; return s === 'ready' ? '✅ Decision model ready: ' + (B.st.dmName || 'model') + (B.st.dmMode && B.st.dmMode !== 'normal' ? ' (' + B.st.dmMode + ')' : '') + (B.st.dmNote ? '\n' + B.st.dmNote : '') : s === 'loading' ? '⏳ Loading decision model' + (B.st.dmTrying ? ': ' + B.st.dmTrying : '') + (B.st.dmProgress ? ' · ' + B.st.dmProgress : '') + '…' : s === 'error' ? '❌ ' + B.st.dmWhy : 'Decision model not loaded. Tap Auto (best for your device), or pick a .litertlm / .task file.'; };
   async function load(src) {
-    const B = window.LLBRAIN; if (!B) return; const iv = setInterval(() => { statusEl.textContent = modelText(); }, 600); statusEl.style.whiteSpace = 'pre-wrap'; try { await (src === 'auto' ? B.loadDMAuto() : src === 'lite' ? B.loadDMLite() : B.loadDM(src)); } finally { clearInterval(iv); statusEl.textContent = modelText(); }
+    const B = window.LLBRAIN; if (!B) return; const iv = setInterval(() => { statusEl.textContent = modelText(); }, 600); statusEl.style.whiteSpace = 'pre-wrap'; try { await (src === 'auto' ? B.loadDMAuto() : src === 'lite' ? B.loadDMLite() : src === 'lite-cpu' ? B.loadDMLite(undefined, { backend: 'cpu' }) : B.loadDM(src)); } finally { clearInterval(iv); statusEl.textContent = modelText(); }
   }
   function render() {
     panel.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.m === D.mode));
@@ -21398,7 +21405,7 @@ requestAnimationFrame(tick);
     statusEl = el('div', 'st', modelText()); body.appendChild(statusEl);
     const mr = el('div', 'row'), dl = el('button', null, '⬇️ EmbeddingGemma 2 · MediaPipe (WebGPU)'), ly = el('button', null, '⬇️ Phone model: Laya (CPU, 678 MB)'), pick = el('button', null, '📁 Pick model file'), file = document.createElement('input');
     file.type = 'file'; file.accept = '.litertlm,.task'; file.hidden = true; file.onchange = () => { if (file.files[0]) load(file.files[0]); };
-    const au = el('button', 'pri', '⚡ Auto (phone + desktop)'); au.onclick = () => load('auto'); dl.onclick = () => load(window.LLBRAIN && LLBRAIN.HF); const lt = el('button', 'pri', '⬇️ EmbeddingGemma 2 · LiteRT-LM (WebGPU)'); lt.onclick = () => load('lite'); ly.onclick = () => load(window.LLBRAIN && LLBRAIN.LAYA); pick.onclick = () => file.click(); const g3 = el('button', null, '⬇️ EmbeddingGemma 300M (CPU, 184 MB)'); g3.onclick = () => load(window.LLBRAIN && LLBRAIN.GEMMA300); const rs = el('button', null, '↺ Reset'); rs.onclick = () => { window.LLBRAIN && LLBRAIN.resetDM(); statusEl.textContent = modelText(); }; mr.append(au, lt, dl, g3, ly, pick, rs, file); body.appendChild(mr);
+    const au = el('button', 'pri', '⚡ Auto (phone + desktop)'); au.onclick = () => load('auto'); dl.onclick = () => load(window.LLBRAIN && LLBRAIN.HF); const lt = el('button', 'pri', '⬇️ EmbeddingGemma 2 · LiteRT-LM (WebGPU, then CPU)'); lt.onclick = () => load('lite'); const lc = el('button', null, '⬇️ EmbeddingGemma 2 · LiteRT-LM (CPU only)'); lc.onclick = () => load('lite-cpu'); ly.onclick = () => load(window.LLBRAIN && LLBRAIN.LAYA); pick.onclick = () => file.click(); const g3 = el('button', null, '⬇️ EmbeddingGemma 300M (CPU, 184 MB)'); g3.onclick = () => load(window.LLBRAIN && LLBRAIN.GEMMA300); const rs = el('button', null, '↺ Reset'); rs.onclick = () => { window.LLBRAIN && LLBRAIN.resetDM(); statusEl.textContent = modelText(); }; mr.append(au, lt, lc, dl, g3, ly, pick, rs, file); body.appendChild(mr);
     field(body, 'Input text (what should be judged)', D, 'input', 'area', { rows: 3 });
     if (D.mode === 'boolean') { const q = D.boolean; field(body, 'Condition (true or false?)', q, 'condition'); field(body, 'What "true" looks like (optional)', q, 'yes'); field(body, 'What "false" looks like (optional)', q, 'no'); field(body, 'Threshold 0 to 1', q, 'threshold', 'number', { min: 0, max: 1, step: 0.05 }); }
     if (D.mode === 'choice') { field(body, 'Question', D.choice, 'prompt'); field(body, 'Options, one per line  (name: description)', D.choice, 'options', 'area', { rows: 5 }); }
