@@ -21,8 +21,8 @@ const MODELS = {
          url: 'https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct/resolve/main/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task' },
   q3: { engine: 'litertlm', label: 'Qwen3-0.6B · WebGPU (LiteRT-LM)', file: 'll-model-qwen3.litertlm', ext: 'litertlm', mb: 343, strip: true, ctx: 2048, soft: ' /no_think',   // strip = hide <think> blocks; soft = Qwen3 switch that turns thinking off
          url: 'https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm' },
-  q35: { engine: 'litertlm', label: 'Qwen3.5-0.8B · WebGPU (LiteRT-LM, loops if it thinks)', file: 'll-model-qwen35.litertlm', ext: 'litertlm', mb: 487, strip: true, ctx: 2048,
-         url: 'https://huggingface.co/litert-community/Qwen3.5-0.8B/resolve/main/Qwen3.5-0.8B_mixed48_h1024.litertlm' },
+  q35: { engine: 'litertlm', label: 'Qwen3.5-0.8B · WebGPU (LiteRT-LM, int8, experimental)', file: 'll-model-qwen35-int8.litertlm', ext: 'litertlm', mb: 965, strip: true, ctx: 2048, soft: ' /no_think',
+         url: 'https://huggingface.co/litert-community/Qwen3.5-0.8B/resolve/main/Qwen3.5-0.8B_int8.litertlm' },
   e2bg: { engine: 'wllama3', label: 'Gemma 4 E2B · CPU (GGUF)', file: 'll-model-e2b.gguf', ext: 'gguf', mb: 3200, rich: true, url: '' },   // import a Gemma 4 E2B .gguf (Q4_K_M ~3.2 GB); wllama 3.x knows the gemma4 architecture
   srv: { engine: 'server', label: 'Gemma 4 E2B · Phone server', file: '', ext: null, mb: 0, rich: true, noFile: true },   // no file in the browser: talks to llama-server running natively on the phone (Termux)
   e2b: { engine: 'litertlm', label: 'Gemma 4 E2B · WebGPU', file: 'll-model.litertlm', ext: 'litertlm', mb: 2500, full: true,   // full = thinking, image, audio, video, MTP
@@ -165,7 +165,7 @@ const ADAPT = {
     const phoneGpu = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);      // phone GPUs often overflow in half precision (f16) with Gemma 3 270M -> empty / garbage output, so phones compute in float32
     const known = +ls.get('mpctx') || 0;                                 // remember the biggest window this device accepted, so later loads skip failed tries
     for (const mt of (known ? [known, 1024, 512] : [2048, 1280, 1024, 512]).filter(x => !m.maxctx || x <= m.maxctx)) {
-      try { llm = await mod.LlmInference.createFromOptions(fs, { baseOptions: { modelAssetBuffer: src.stream().getReader() }, maxTokens: mt, temperature: 0.3, topK: 30, ...(phoneGpu ? { forceF32: true } : {}) }); ctx = mt; ls.set('mpctx', mt); break; }
+      try { llm = await mod.LlmInference.createFromOptions(fs, { baseOptions: { modelAssetBuffer: src.stream().getReader() }, maxTokens: mt, temperature: 0.3, topK: 30, ...(phoneGpu && m.tpl !== 'chatml' ? { forceF32: true } : {}) }); ctx = mt; ls.set('mpctx', mt); break; }
       catch (e) { err = e; ls.del('mpctx'); }
     }
     if (!llm) throw err;
@@ -371,8 +371,8 @@ const featTail = () => { const f = S.feat || {}; if (!S.h || !S.h.rich) return '
   return ' · ' + on.join(' · ') + (f.dropped && f.dropped.length ? ' (not loaded: ' + f.dropped.map(x => x.split(' (')[0]).join(', ') + ')' : ''); };
 async function start(id, opt, explicit, epoch) {
   const m = MODELS[id]; H.status('Preparing ' + m.label + '…');
-  const phone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent), heavy = phone && !m.noFile && (m.full || m.engine === 'wllama3');
-  if (heavy && ls.get('crash_' + id) === '1') { const er = new Error('The last attempt to load ' + m.label + ' crashed this browser tab (out of memory), so it is not tried again automatically. Use \u201cGemma 4 E2B \u00b7 Phone server\u201d (an Android server app such as OlliteRT) instead, or tap \u201cRetry all engines\u201d to try once more.'); er.network = true; throw er; }
+  const phone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent), heavy = phone && !m.noFile && (m.full || m.engine === 'wllama3' || id === 'qwn' || id === 'q3' || id === 'q35');
+  if (heavy && ls.get('crash_' + id) === '1') { const er = new Error('The last attempt to load ' + m.label + ' crashed this browser tab (out of memory), so it is not tried again automatically. Pick Gemma 3 270M \u00b7 CPU (works on every phone) or the phone server instead, or tap \u201cRetry all engines\u201d to try once more.'); er.network = true; throw er; }
   let src = m.noFile ? null : await stored(m.file, true);
   if (!m.noFile && !src && !m.url && !(explicit && opt.url)) { const er = new Error('No file yet: tap \u201cLoad model file\u201d and pick your Gemma 4 E2B .gguf'); er.network = true; throw er; }
   if (!m.noFile && !src) {
@@ -384,7 +384,7 @@ async function start(id, opt, explicit, epoch) {
   if (heavy) ls.set('crash_' + id, '1');                 // if the tab dies while loading, this stays set and the next start explains why
   let h; try { h = await ADAPT[m.engine](src, m, opt); } finally { if (heavy) ls.del('crash_' + id); }
   if (epoch !== S.epoch) { try { h.close(); } catch {} alive(epoch); }
-  S.h = h; S.id = id; S.ctx = h.ctx; S.feat = h.feat || {}; S.key = featKey(opt); S.stats = null;
+  S.opt = opt; S.h = h; S.id = id; S.ctx = h.ctx; S.feat = h.feat || {}; S.key = featKey(opt); S.stats = null;
   if (ls.get('ok2_' + id) !== '1') {                                   // verify once, then never spend CPU on it again
     H.status('Testing ' + m.label + '…');
     const t = await h.gen(fit([{ role: 'user', content: 'Reply with only the word: OK' }], S.ctx), { maxTokens: 12 });
@@ -413,18 +413,27 @@ async function load(choice = 'auto', opt = {}) {
   S.loading = job;
   try { return await job; } finally { if (S.loading === job) S.loading = null; }
 }
-async function generate(messages, o = {}) {
+async function generate(messages, o = {}, _retry) {
   if (!S.h) throw new Error('AI engine not loaded');
   if (S.busy) throw new Error('Still answering the last question…');
   S.busy = true; S.gen = new AbortController();
+  let failed = null;
   try {
     const rich = !!S.h.rich, base = o.maxTokens || 160;
-    const mt = rich ? Math.min(Math.floor(S.ctx / 2), o.think ? Math.min(2048, base * 4 + 1024) : Math.min(1024, base * 4)) : base;     // E2B may write much longer answers than the 270M models
-    const msgs = rich ? fitRich(messages, S.ctx, mt) : fit(messages, S.ctx, mt);
+    const mt = rich ? Math.min(Math.floor(S.ctx / 2), o.think ? Math.min(2048, base * 4 + 1024) : Math.min(1024, base * 4)) : Math.min(base, Math.floor(S.ctx / 3));
+    let msgs = rich ? fitRich(messages, S.ctx, mt) : fit(messages, S.ctx, mt);
+    if (_retry) msgs = rich ? [msgs[0], msgs[msgs.length - 1]].filter((x, i, a) => a.indexOf(x) === i) : msgs.slice(-1);   // after a crash: no history
     return String(await S.h.gen(msgs, { onToken: o.onToken, onThought: o.onThought, think: o.think, media: o.media, maxTokens: mt, temp: o.temp, signal: S.gen.signal }) || '').trim();
   }
-  catch (e) { throw new Error(fmtErr(e)); }
+  catch (e) { if (S.gen && S.gen.signal.aborted) return ''; failed = e; }
   finally { S.busy = false; }
+  // GPU engines (WebGPU device lost, out of memory after a few turns) often recover with a fresh engine: reload once and retry
+  if (!_retry && S.id && !MODELS[S.id].noFile) {
+    const id = S.id, opt = S.opt || {};
+    try { await close(); await new Promise(r => setTimeout(r, 400)); await load(id, opt); H.status('Recovered after an error (' + fmtErr(failed).slice(0, 60) + ')'); return await generate(messages, o, true); }
+    catch (e2) { throw new Error(fmtErr(failed) + ' (reload also failed: ' + fmtErr(e2).slice(0, 120) + ')'); }
+  }
+  throw new Error(fmtErr(failed));
 }
 async function importFile(file) {
   const ext = (file.name.split('.').pop() || '').toLowerCase();
