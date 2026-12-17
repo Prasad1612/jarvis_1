@@ -21,7 +21,7 @@ const MODELS = {
          url: 'https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct/resolve/main/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task' },
   q3: { engine: 'litertlm', label: 'Qwen3-0.6B · WebGPU (LiteRT-LM)', file: 'll-model-qwen3.litertlm', ext: 'litertlm', mb: 343, strip: true, ctx: 2048, soft: ' /no_think',   // strip = hide <think> blocks; soft = Qwen3 switch that turns thinking off
          url: 'https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm' },
-  q35: { engine: 'litertlm', label: 'Qwen3.5-0.8B · WebGPU (LiteRT-LM, int8, experimental)', file: 'll-model-qwen35-int8.litertlm', ext: 'litertlm', mb: 965, strip: true, ctx: 2048, soft: ' /no_think',
+  q35: { engine: 'litertlm', label: 'Qwen3.5-0.8B · WebGPU (LiteRT-LM, int8, experimental)', file: 'll-model-qwen35-int8.litertlm', ext: 'litertlm', mb: 965, strip: true, ctx: 2048,
          url: 'https://huggingface.co/litert-community/Qwen3.5-0.8B/resolve/main/Qwen3.5-0.8B_int8.litertlm' },
   e2bg: { engine: 'wllama3', label: 'Gemma 4 E2B · CPU (GGUF)', file: 'll-model-e2b.gguf', ext: 'gguf', mb: 3200, rich: true, url: '' },   // import a Gemma 4 E2B .gguf (Q4_K_M ~3.2 GB); wllama 3.x knows the gemma4 architecture
   srv: { engine: 'server', label: 'Gemma 4 E2B · Phone server', file: '', ext: null, mb: 0, rich: true, noFile: true },   // no file in the browser: talks to llama-server running natively on the phone (Termux)
@@ -325,7 +325,7 @@ const ADAPT = {
         const preface = [...sys, ...body.slice(0, -1)].map(x => ({ role: x.role, content: x.content }));
         const temp = m.strip ? Math.max(o.temp == null ? 0.6 : o.temp, 0.6) : think ? Math.max(o.temp == null ? 0.3 : o.temp, 0.5) : (o.temp == null ? 0.3 : o.temp);   // Qwen needs temp >= 0.6, low or greedy makes it loop
         const sc = { maxOutputTokens: o.maxTokens || 512 };
-        if (ST) sc.samplerParams = temp <= 0 ? { type: ST.GREEDY } : { type: ST.TOP_P, k: m.strip ? 20 : 40, p: m.strip ? 0.95 : 0.9, temperature: temp };
+        if (ST && ls.get('nosamp') !== '1') sc.samplerParams = temp <= 0 ? { type: ST.GREEDY } : { type: ST.TOP_P, k: m.strip ? 20 : 40, p: m.strip ? 0.95 : 0.9, temperature: temp };
         let conv; try { conv = await eng.createConversation({ preface: { messages: preface }, sessionConfig: sc }); }
         catch (e) { conv = await eng.createConversation({ preface: { messages: preface } }); }     // sampler knobs are a bonus: never block chatting
         let payload = text;
@@ -387,7 +387,7 @@ async function start(id, opt, explicit, epoch) {
   S.opt = opt; S.h = h; S.id = id; S.ctx = h.ctx; S.feat = h.feat || {}; S.key = featKey(opt); S.stats = null;
   if (ls.get('ok2_' + id) !== '1') {                                   // verify once, then never spend CPU on it again
     H.status('Testing ' + m.label + '…');
-    const t = await h.gen(fit([{ role: 'user', content: 'Reply with only the word: OK' }], S.ctx), { maxTokens: 12 });
+    const t = await h.gen(fit([{ role: 'user', content: 'Reply with only the word: OK' }], S.ctx), { maxTokens: m.strip ? 64 : 12 });
     alive(epoch);
     if (!sane(t)) throw new Error('model output was empty or corrupted (' + JSON.stringify(String(t || '').slice(0, 40)) + '). On phones this is usually a GPU precision problem; use Gemma 3 270M \u00b7 CPU (.gguf)');
     ls.set('ok2_' + id, '1');
@@ -425,7 +425,7 @@ async function generate(messages, o = {}, _retry) {
     if (_retry) msgs = rich ? [msgs[0], msgs[msgs.length - 1]].filter((x, i, a) => a.indexOf(x) === i) : msgs.slice(-1);   // after a crash: no history
     return String(await S.h.gen(msgs, { onToken: o.onToken, onThought: o.onThought, think: o.think, media: o.media, maxTokens: mt, temp: o.temp, signal: S.gen.signal }) || '').trim();
   }
-  catch (e) { if (S.gen && S.gen.signal.aborted) return ''; failed = e; }
+  catch (e) { if (S.gen && S.gen.signal.aborted) return ''; failed = e; if (/sampled ids|AbortError|device lost|GPUInternal/i.test(fmtErr(e) + String(e && e.message))) ls.set('nosamp', '1'); }
   finally { S.busy = false; }
   // GPU engines (WebGPU device lost, out of memory after a few turns) often recover with a fresh engine: reload once and retry
   if (!_retry && S.id && !MODELS[S.id].noFile) {
