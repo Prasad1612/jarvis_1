@@ -14371,6 +14371,7 @@ function chatBudget() {
   if (useGem()) return { turns: 10, chars: 900, window: 6000, keepFull: 6, sumN: 6, kwU: 8, kwA: 10 };      // Gemini: long window
   const id = window.LLAI?.activeId || cfg.eng2 || '';
   if (id === 'e2b' || id === 'e2bg' || id === 'srv' || /E2B|E4B/i.test(window.LLAI?.active?.label || '')) return { turns: 8, chars: 700, window: 4500, keepFull: 5, sumN: 6, kwU: 8, kwA: 10 };  // Gemma 4 E2B
+  if (window.LLAI?.active?.tier === 'small') return { turns: 6, chars: 500, window: 2200, keepFull: 3, sumN: 4, kwU: 6, kwA: 8 };      // LFM2.5 350M / Qwen3 0.6B
   return { turns: 4, chars: 280, window: 1200, keepFull: 2, sumN: 3, kwU: 4, kwA: 5 };    // 270M: keep 2 turns in full, older ones squeezed to a few keywords                    // Gemma 3 270M
 }
 /* Extractive keyword summary: no paraphrasing, just the most telling words the text already contains (numbers, names, rare words), in original order. */
@@ -14580,7 +14581,7 @@ async function gen(build, o = {}) {              // one place that talks to the 
         window.__nativeLLMError = err => rej(new Error(err));
         window.NativeLLM.generateStream(body); });
       else out = window.NativeLLM.generate(body);
-    } else out = await LLAI.generate(messages, { onToken: o.onChunk, onThought: o.onThought, think: o.think, media: o.media, maxTokens: o.tokens || 160, temp: o.temp });
+    } else out = await LLAI.generate(messages, { json: o.json, onToken: o.onChunk, onThought: o.onThought, think: o.think, media: o.media, maxTokens: o.tokens || 160, temp: o.temp });
     out = String(out || '').trim();
     if (!out && !stopped) throw new Error('Model returned an empty answer. Tap Clear and retry.');
     return out;
@@ -14788,7 +14789,7 @@ async function doLoad(then) {
 }
 async function importPicked(f) {
   useModel();
-  try { hooks(); navigator.storage?.persist?.(); await LLAI.unload(); const id = await LLAI.importFile(f, cfg.eng2); cfg.eng2 = id; SS('eng2', id); $('llAiEng').value = id;
+  try { hooks(); navigator.storage?.persist?.(); await LLAI.unload(); const id = await LLAI.importFile(f); cfg.eng2 = id; SS('eng2', id); $('llAiEng').value = id;
     const kept = await LLAI.saved(id).catch(() => null), per = await (navigator.storage?.persisted?.() ?? false);
     remember({ id, name: f.name, size: f.size, via: 'file', kept: !!kept }); loadOK = true; await load();
     say(`✅ Loaded ${f.name} (${fmtMB(f.size)}). ` + (kept ? 'Saved inside the app' + (per ? ' (protected from auto-clean)' : '') + ': next time it only asks "Load now?", no file picking.' : '⚠️ This browser would not keep a copy, so you may need to pick the file again.'), 'sys'); idle(); }
@@ -14819,7 +14820,7 @@ async function askLoad(then, why) {                // never loads by itself: sho
   const opts = [{ label: '⬇️ Download', fn: () => doLoad(then) }, { label: '📁 Pick file', fn: pickModel }];
   if (h) opts.unshift({ label: '🔗 Re-link ' + (rm?.name || 'saved file'), fn: async () => { try { if ((await h.requestPermission({ mode: 'read' })) !== 'granted') throw new Error('Permission not given'); await importPicked(await h.getFile()); if (then) await then(); } catch (e) { say('❌ ' + fmtErr(e), 'sys'); } } });
   opts.push({ label: '❌ Not now', fn: () => say('OK, not loading.', 'sys') });
-  choice(`${head}No model is saved on this device yet. Download needs about ${cfg.eng2 === 'e2b' ? '2.5 GB' : cfg.eng2 === 'e2bg' ? '3.2 GB' : cfg.eng2 === 'qwn' ? '547 MB' : cfg.eng2 === 'q3' ? '343 MB' : cfg.eng2 === 'q35' ? '965 MB' : cfg.eng2 === 'gr' ? '481 MB' : '280 MB'}, or pick a .gguf/.task/.litertlm file from your device.`, opts, 'sys');
+  choice(`${head}No model is saved on this device yet. Download needs about ${cfg.eng2 === 'e2b' ? '2.5 GB' : cfg.eng2 === 'e2bg' ? '3.2 GB' : (window.LLAI?.MODELS?.[cfg.eng2]?.mb || 280) + ' MB'}, or pick a .gguf/.task/.litertlm file from your device.`, opts, 'sys');
 }
 async function startAsk(force) {                   // once per app start: if a model was ever loaded here, only ASK (Load now / Not now)
   if ((asked && !force) || !cfg.on || !cfg.smart || window.NativeLLM || useGem() || !window.LLAI || window.LLAI.loaded || loadOK) return; asked = true;
@@ -15657,7 +15658,7 @@ async function testGeminiApi() {
     return false;
   }
 }
-const fmtMode = () => cfg.fmt !== 'auto' ? cfg.fmt : (useGem() || /E2B|E4B/i.test(window.LLAI?.active?.label || '')) ? 'json' : 'lines';
+const fmtMode = () => cfg.fmt !== 'auto' ? cfg.fmt : (useGem() || window.LLAI?.active?.json || /E2B|E4B/i.test(window.LLAI?.active?.label || '')) ? 'json' : 'lines';
 let gemAbort = null;
 const b64 = u8 => { let t = ''; for (let i = 0; i < u8.length; i += 0x8000) t += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(t); };
 async function geminiGen(messages, o) {
@@ -16271,8 +16272,8 @@ const MCP = (() => {
   const BRAIN = (() => {
     const HF = 'https://huggingface.co/litert-community/embeddinggemma-2-text-270m-litert-lm/resolve/main/embeddinggemma-2-text-270m.litertlm';
     const st = { emb: null, embState: 'off', embWhy: '', dm: null, dmState: 'off', dmWhy: '', vecs: new Map(), todo: 0, warming: false, last: '' };
-    const PROF = { tiny: { rounds: 3, k: 3, chunk: 300, gemmaRouter: false }, mid: { rounds: 5, k: 6, chunk: 480, gemmaRouter: true } };
-    function tier() { const id = String(window.LLAI?.activeId || cfg.eng2 || '').toLowerCase(); if (/e2b|e4b|srv|gemma-?4/.test(id)) return 'mid'; return (window.LLAI?.ctx || 0) >= 4096 ? 'mid' : 'tiny'; }
+    const PROF = { tiny: { rounds: 3, k: 3, chunk: 300, gemmaRouter: false }, small: { rounds: 3, k: 4, chunk: 360, gemmaRouter: true }, mid: { rounds: 5, k: 6, chunk: 480, gemmaRouter: true } };
+    function tier() { const t = window.LLAI?.active?.tier; if (t) return t; const id = String(window.LLAI?.activeId || cfg.eng2 || '').toLowerCase(); if (/e2b|e4b|srv|gemma-?4/.test(id)) return 'mid'; return (window.LLAI?.ctx || 0) >= 4096 ? 'mid' : 'tiny'; }
     const prof = () => PROF[tier()];
     const capLine = () => tier() === 'mid'
       ? 'You are Life Ledger Assistant, a smart, friendly agent inside a personal planner app (tasks, goals, habits, money, diary, trading, notes).\nCAPABILITIES: answer any general question yourself; read the user\'s real saved data with tools (CALL <tool> {json}); find saved items by meaning (CALL recall); propose add/edit/copy/delete/complete as a plan card that the USER approves. You never change data yourself; the app checks every value you give.\nHOW TO WORK: 1) decide if the message is general, about saved data, a task, or both. 2) If you need data, CALL a tool, read the result, and CALL again if still missing (you may do this several times). 3) Check numbers against the tool results before answering. 4) Be a mentor: give the answer, then one concrete insight or next step. 5) If a detail is unclear or missing, reply ASK <one short question> and wait. Never invent the user\'s data.'
@@ -16543,7 +16544,7 @@ const MCP = (() => {
     }
     function status() {
       const t = tier(), e = { off: 'not loaded', loading: '⏳ loading…', ready: '✅ ready', error: '❌ ' + st.embWhy }[st.embState], d = { off: 'not loaded', loading: '⏳ loading…', ready: '✅ ready', error: '❌ ' + st.dmWhy }[st.dmState];
-      return `Model tier: ${t === 'mid' ? 'medium (Gemma 4 E2B class) → full briefing, Gemma may plan' : 'small (270M class) → rules + Decision Maker decide, short context'}\nEmbeddingGemma (search by meaning): ${e}${st.embState === 'ready' ? ` · ${st.vecs.size} items embedded${st.todo ? ', ' + st.todo + ' left' : ''}` : ' · keyword search (BM25) is active'}\nDecision Maker (router, no decoding): ${d}${st.dmState === 'ready' && st.dmName ? ' · ' + st.dmName + (st.dmMode && st.dmMode !== 'normal' ? ' [' + st.dmMode + ']' : '') : ''}${st.dmState === 'loading' && (st.dmTrying || st.dmProgress) ? ' · ' + (st.dmTrying ? 'trying ' + st.dmTrying : '') + (st.dmProgress ? ' (' + st.dmProgress + ')' : '') : ''}${st.dmNote ? '\n  ' + st.dmNote : ''}`;
+      return `Model tier: ${t === 'mid' ? 'medium (Gemma 4 E2B class) → full briefing, Gemma may plan' : t === 'small' ? 'small+ (350M–0.6B) → the model may classify and fill forms' : 'small (270M class) → rules + Decision Maker decide, short context'}\nEmbeddingGemma (search by meaning): ${e}${st.embState === 'ready' ? ` · ${st.vecs.size} items embedded${st.todo ? ', ' + st.todo + ' left' : ''}` : ' · keyword search (BM25) is active'}\nDecision Maker (router, no decoding): ${d}${st.dmState === 'ready' && st.dmName ? ' · ' + st.dmName + (st.dmMode && st.dmMode !== 'normal' ? ' [' + st.dmMode + ']' : '') : ''}${st.dmState === 'loading' && (st.dmTrying || st.dmProgress) ? ' · ' + (st.dmTrying ? 'trying ' + st.dmTrying : '') + (st.dmProgress ? ' (' + st.dmProgress + ')' : '') : ''}${st.dmNote ? '\n  ' + st.dmNote : ''}`;
     }
     const aiFirst = () => { try { return localStorage.getItem('llb_aif') !== '0'; } catch (e) { return true; } };
     const count = tab => docs().filter(d => d.tab === tab).length;
@@ -16639,7 +16640,7 @@ const MCP = (() => {
       rows.push({ k, label, ents, c, big, ra, rt, Ka, Kt, items, docsN, summ, guide, qa, tk: tok4(summ) });
     }
     const dot = v => v === null ? '–' : v ? '✅' : '❌', tools = Object.entries(T).filter(([n, t]) => t.g !== 'act'), on = tools.filter(([n]) => toolOn(n)).length;
-    const head = `<b>🧪 Self-check · ${okN}/${rows.length} tab${rows.length > 1 ? 's' : ''} fully understood</b><br><small>Model tier: ${tier === 'mid' ? 'medium' : 'small (270M)'} · data budget ≈ ${budget} tokens per tab · routing ${route}/${routeN} sample sentences · read tools ${on}/${tools.length} on · route mode: ${esc(cfg.route)}</small>`;
+    const head = `<b>🧪 Self-check · ${okN}/${rows.length} tab${rows.length > 1 ? 's' : ''} fully understood</b><br><small>Model tier: ${tier === 'mid' ? 'medium' : tier === 'small' ? 'small+ (350M–0.6B)' : 'small (270M)'} · data budget ≈ ${budget} tokens per tab · routing ${route}/${routeN} sample sentences · read tools ${on}/${tools.length} on · route mode: ${esc(cfg.route)}</small>`;
     const tbl = `<div style="overflow-x:auto;margin:6px 0"><table style="border-collapse:collapse;font-size:11px;min-width:100%"><tr style="text-align:left;color:var(--text3)"><th>Tab</th><th>Guide</th><th>Form</th><th>Shared</th><th>Data → AI</th><th>Items</th><th>Asks</th><th>Adds</th></tr>` +
       rows.map(r => `<tr style="border-top:1px solid var(--border)"><td style="padding:3px 6px 3px 0"><details><summary style="cursor:pointer"><b>${esc(r.label)}</b></summary><div style="max-width:560px"><pre style="white-space:pre-wrap;margin:4px 0;font-size:10.5px;max-height:220px;overflow:auto">${esc('WHAT THE AI READS FOR THIS TAB (' + r.tk + ' tokens):\n' + r.summ.slice(0, 1400) + '\n\nAPP GUIDE:\n' + r.guide.slice(0, 700) + '\n\nSAMPLE "' + r.qa + '" → ' + JSON.stringify({ kind: r.Ka.kind, tab: r.Ka.tab || '', item: r.Ka.ek || '' }) + (r.Kt ? '\nSAMPLE "add ' + ENT[r.ents[0]].n + ' test" → ' + JSON.stringify({ kind: r.Kt.kind, item: r.Kt.ek || '' }) : '') + '\nsearchable items: ' + r.docsN)}</pre></div></details></td><td>${dot(r.c.guide)}</td><td>${dot(r.c.schema)}</td><td>${r.c.shared ? '✅' : '🔒'}</td><td>${r.c.summary ? (r.big ? '⚠️ ' : '✅ ') + r.tk + ' tk' : '❌'}</td><td>${r.items}</td><td>${dot(r.ra)}</td><td>${dot(r.rt)}</td></tr>`).join('') + '</table></div>';
     const fixes = []; rows.forEach(r => { if (!r.c.guide) fixes.push(`${r.label}: no app guide text`); if (r.c.schema === false) fixes.push(`${r.label}: form fields could not be read`); if (!r.c.shared) fixes.push(`${r.label}: not shared with the AI (🔧 MCP settings)`); else if (!r.c.summary) fixes.push(`${r.label}: data summary is empty or failed`); if (r.big) fixes.push(`${r.label}: data summary is ${r.tk} tokens, over the ${budget}-token budget → the AI only sees the newest part`); if (!r.ra) fixes.push(`${r.label}: "${r.qa}" is routed to ${r.Ka.data ? 'tab ' + (r.Ka.tab || r.Ka.ek || '?') : 'a general answer'}, not this tab`); if (r.rt === false) fixes.push(`${r.label}: "add ${ENT[r.ents[0]].n} test" is not recognised as an add request (${r.Kt.kind})`); });
@@ -17158,10 +17159,16 @@ function ui() {
      <option value="cpu">Gemma 3 270M · CPU (phone and desktop, ~278 MB)</option>
      <option value="gpu">Gemma 3 270M · WebGPU .task (HF token or file)</option>
      <option value="lrt">Gemma 3 270M · LiteRT-LM (experimental, HF token or file)</option>
-     <option value="qwn">Qwen2.5 0.5B &middot; WebGPU .task (~547 MB, no thinking)</option>
-     <option value="q3">Qwen3-0.6B &middot; LiteRT-LM (~343 MB, thinking off)</option>
-     <option value="q35">Qwen3.5-0.8B &middot; LiteRT-LM (~965 MB, experimental)</option>
-     <option value="gr">IBM Granite 4.0 H 350M &middot; LiteRT-LM (~481 MB, tool calling)</option>
+     <option value="lfm">LFM2.5 350M · GGUF (phone and desktop · best for agent tasks · ~229 MB)</option>
+     <option value="qwen">Qwen3 0.6B · GGUF (thinking on/off · ~397 MB)</option>
+     <option value="q35">Qwen3.5 0.8B · GGUF (newest Qwen, thinking on/off · ~533 MB)</option>
+     <option value="q25">Qwen2.5 0.5B · GGUF (no thinking, fast · ~491 MB)</option>
+     <option value="gran">Granite 4.0 H 350M · GGUF (IBM, tool calls · ~240 MB)</option>
+     <option value="qwenl">Qwen3 0.6B · LiteRT-LM WebGPU (experimental · ~614 MB; the 343 MB wi4 file can be imported)</option>
+     <option value="granl">Granite 4.0 H 350M · LiteRT-LM (experimental · ~481 MB)</option>
+     <option value="q25t">Qwen2.5 0.5B · WebGPU .task (experimental · ~547 MB)</option>
+     <option value="q35l">Qwen3.5 0.8B · LiteRT-LM (import your file)</option>
+     <option value="lfml">LFM2.5 350M · LiteRT-LM (import your file)</option>
      <option value="e2bg">Gemma 4 E2B · GGUF (desktop CPU only · not for phones)</option>
      <option value="e2b">Gemma 4 E2B · LiteRT-LM (thinking, picture, audio, video, MTP · ~2.5 GB · desktop)</option>
      <option value="srv">Gemma 4 E2B · Phone server (OlliteRT app or llama.cpp · best for phones)</option>
@@ -17176,7 +17183,7 @@ function ui() {
    <label>Gemini model name <input type="text" id="llAiGModel" placeholder="gemini-3.8-flash"></label>
    <label>Gemini thinking effort (used when 🧠 Think is on) <select id="llAiGThink"><option value="low">Low (fast)</option><option value="medium">Medium</option><option value="high">High (slow, deepest)</option><option value="dynamic">Auto (model decides)</option></select></label>
    <label><input type="checkbox" id="llAiShowThink"> Show the thinking in chat (Gemini and Gemma 4 E2B)</label>
-   <label>Output format <select id="llAiFmt"><option value="auto">Auto (lines for Gemma 3 270M, JSON for Gemma 4 E2B / Gemini)</option><option value="lines">Lines (best for small models)</option><option value="json">JSON (larger models)</option></select></label>
+   <label>Output format <select id="llAiFmt"><option value="auto">Auto (lines for Gemma 3 270M, JSON for LFM2.5 / Qwen3 GGUF, Gemma 4 E2B / Gemini)</option><option value="lines">Lines (best for small models)</option><option value="json">JSON (larger models)</option></select></label>
    <label>Phone server URL (OlliteRT: http://127.0.0.1:8000 · llama.cpp: http://127.0.0.1:8080) <input type="text" id="llAiSrv" placeholder="http://127.0.0.1:8080"></label>
    <label>Custom model URL (optional) <input type="text" id="llAiUrl" placeholder="leave empty to use the default"></label>
    <label>HF Token (only for gated models) <input id="llAiTok" type="password" placeholder="hf_..."></label>
@@ -17986,7 +17993,7 @@ function instrBlock(t) { if (!cfg.instr) return ''; const d = new Date(), st = t
 function memBlock(q, t, n) { if (!cfg.mem) return ''; const big = /explain|guide|how|help|app|code/.test(String(t)), b = memBest(q, t, big ? Math.max(n, 3) : n), qw = wset(q);
   const notes = memGet().filter(e => e.type === 'note' && e.ex).map(e => { const ew = wset(e.q); let h = 0; qw.forEach(w => { if (ew.has(w)) h++; }); return { e, h }; }).filter(x => x.h >= 1).sort((x, y) => y.h - x.h).slice(0, 3).map(x => x.e);
   return (notes.length ? '\nTAUGHT FACTS (about this app / code; trust these):\n' + notes.map(e => '• ' + e.ex.slice(0, 260)).join('\n') : '') + (b.length ? '\nPAST SUCCESS (similar requests that worked; copy the style, not the values):\n' + b.map(e => 'User: "' + e.q.slice(0, 90) + '" → ' + e.ex.slice(0, big ? 220 : 110)).join('\n') : ''); }
-const isTiny = () => !(/e2b|e4b|srv|gemma-?4/.test(String((window.LLAI && window.LLAI.activeId) || cfg.eng2 || '').toLowerCase()) || ((window.LLAI && window.LLAI.ctx) || 0) >= 4096);   // small (270M-class) models get a shorter prompt
+const isTiny = () => window.LLAI?.active?.tier ? window.LLAI.active.tier === 'tiny' : !(/e2b|e4b|srv|gemma-?4/.test(String((window.LLAI && window.LLAI.activeId) || cfg.eng2 || '').toLowerCase()) || ((window.LLAI && window.LLAI.ctx) || 0) >= 4096);   // small (270M-class) models get a shorter prompt
 function scopeBlock(q, tiny) {
   q = String(q || ''); if (!q) return '';
   const app = /\b(my|mine|our|i (?:have|had|did|made|spent|earned|traded)|today|yesterday|tomorrow|this (?:week|month|year)|last (?:week|month|year)|tasks?|habits?|goals?|trades?|trading journal|journal|diary|watch ?list|check ?lists?|market plan|money|expenses?|income|budget|streak|reminders?|learning|notes?|tab|page|app|life ?ledger|dashboard|analytics|review|p&l|pnl|win rate)\b/i.test(q);
