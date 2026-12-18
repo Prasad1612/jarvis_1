@@ -14122,9 +14122,53 @@ function dateOf(s) {                                   // returns YYYY-MM-DD, or
   const d = new Date(yr, mon, day); return d.getMonth() === mon ? ymd(d) : '';
 }
 
+/* ===== Task complete / untick: the right DATE, the real tick STATE, checked before asking ===== */
+const UNDO_RX = /\b(?:un-?tick(?:ed)?|un-?check(?:ed)?|uncomplete[d]?|incomplete|unfinished|undone|re-?open(?:ed)?|not\s+(?:done|completed?|finished|ticked))\b/i;
+const STATE_RX = /\b(?:done|complete[sd]?|finish(?:ed)?|tick(?:ed)?|check(?:ed)?\s+off)\b/i;
+/* finds a date in free text: today, yesterday, previous day, day before yesterday, N days ago, tomorrow, 2026-12-17, 17/12/2026, 17 Dec, Dec 17, on/last monday.  Returns { date: 'YYYY-MM-DD' or '', rest: text without the date words } */
+function taskWhen(s) {
+  let rest = String(s || ''), date = '';
+  const MN = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?', mi = x => MONTHS.indexOf(String(x).toLowerCase().slice(0, 3));
+  const mk = (y, mo, d) => { const dt = new Date(y, mo, d); return dt.getMonth() === mo && dt.getDate() === d ? ymd(dt) : ''; };
+  const yr = (mo, d) => { const now = new Date(); let y = now.getFullYear(); if (new Date(y, mo, d) - now > 150 * 864e5) y--; return y; };   // "17 Dec" means the nearest such day that is not far in the future
+  const cut = (rx, fn) => { const x = rest.match(rx); if (!x) return false; const d = fn(x); if (!d) return false; date = d; rest = rest.replace(x[0], ' ').replace(/\s+/g, ' ').trim(); return true; };
+  cut(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/, x => mk(+x[1], +x[2] - 1, +x[3])) ||
+  cut(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4}|\d{2})\b/, x => mk(x[3].length === 2 ? 2000 + +x[3] : +x[3], +x[2] - 1, +x[1])) ||
+  cut(new RegExp('\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(' + MN + ')\\b\\.?,?(?:\\s+(\\d{4}))?\\b', 'i'), x => mk(x[3] ? +x[3] : yr(mi(x[2]), +x[1]), mi(x[2]), +x[1])) ||
+  cut(new RegExp('\\b(' + MN + ')\\b\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b,?(?:\\s+(\\d{4}))?', 'i'), x => mk(x[3] ? +x[3] : yr(mi(x[1]), +x[2]), mi(x[1]), +x[2])) ||
+  cut(/\bday\s+before\s+yesterday\b/i, () => addDays(-2)) ||
+  cut(/\b(\d{1,2})\s+days?\s+(?:ago|back)\b/i, x => addDays(-x[1])) ||
+  cut(/\b(?:yesterday|yday|previous\s+(?:day|date)|prev\s+(?:day|date))\b/i, () => addDays(-1)) ||
+  cut(/\btomorrow\b/i, () => addDays(1)) ||
+  cut(/\b(?:today(?:['\u2019]?s)?|this\s+day)\b/i, () => addDays(0)) ||
+  cut(/\b(?:(on|last|this|previous)\s+)(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i, x => { let d = (new Date().getDay() - WDN.indexOf(x[2].toLowerCase()) + 7) % 7; if (!d && /^(last|previous)$/i.test(x[1])) d = 7; return addDays(-d); });
+  rest = rest.replace(/\s+(?:on|for|of|from|dated?)\s*$/i, '');
+  return { date, rest };
+}
+const stripQ = s => String(s || '').replace(/^[\s"\u201c\u201d\u2018\u2019']+|[\s"\u201c\u201d\u2018\u2019'.,!?]+$/g, '').replace(/\s+/g, ' ').trim();
+/* every task whose title matches the words (best score only) */
+function taskMatches(q) {
+  q = String(q || '').toLowerCase().trim(); const w = q.split(/\s+/).filter(Boolean); if (!w.length) return [];
+  const sc = DB.get('tasks').map(x => { const t = String(x.title || '').toLowerCase(); return { x, s: t === q ? 2 : w.filter(a => t.includes(a)).length / w.length }; }).filter(o => o.s >= 0.6);
+  const top = Math.max(0, ...sc.map(o => o.s)); return sc.filter(o => o.s === top).map(o => o.x);
+}
+const tickTxt = d => d ? '\u2705 done' : '\u2b1c not done';
+/* ONE task for the command path (complete / reopen / edit): the date you said, else TODAY's, else the one whose tick can actually change. want = true (tick) / false (untick) / undefined (just find) */
+function taskTarget(raw, want) {
+  const w = taskWhen(raw), q = stripQ(w.rest); let m = taskMatches(q);
+  if (!m.length) return { err: `I couldn't find a task like "${q}".` };
+  if (w.date) { m = m.filter(x => x.date === w.date); if (!m.length) return { err: `There is no task like "${q}" on ${w.date}.` }; }
+  else { const t0 = m.filter(x => x.date === addDays(0)); if (t0.length) m = t0; }
+  if (want !== undefined) { const c = m.filter(x => !!x.done !== want); if (c.length) m = c;
+    else { const x = m[0], oth = taskMatches(q).filter(o => !!o.done !== want && o !== x).slice(0, 4).map(o => o.date).filter(Boolean);
+      return { err: `"${x.title}" (${x.date || 'no date'}) is already ${tickTxt(x.done)}, so nothing to change.` + (oth.length ? ` Not ${want ? 'done' : 'ticked'} on: ${oth.join(', ')}. Say the date, e.g. "${want ? 'complete' : 'untick'} ${x.title} on ${oth[0]}".` : '') }; } }
+  return { item: m[0] };
+}
+const rLab = (E, r) => E === ENT.task ? (String(r.title || '') + ' \u00b7 ' + (r.date || 'no date') + ' ' + (r.done ? '\u2705' : '\u2b1c')).slice(0, 48) : eLab(E, r).slice(0, 38);
+
 /* find(args) resolves the real record BEFORE asking "yes?", so you always see exactly what will change */
 const findGoal = a => { a.item = pick(DB.get('goals'), a.query, 'title'); return a.item ? '' : `I couldn't find a goal like "${a.query}".`; };
-const findTask = (a, openOnly) => { a.item = pick(DB.get('tasks').filter(x => !openOnly || !x.done), a.query, 'title'); return a.item ? '' : `I couldn't find a task like "${a.query}".`; };
+const findTask = (a, openOnly) => { const r = taskTarget(a.query); a.item = r.item || null; return r.item ? '' : r.err; };
 const findHabit = a => { a.item = pick(DB.get('habits'), a.query, 'name'); return a.item ? '' : `I couldn't find a habit like "${a.query}".`; };
 
 const TOOLS = {
@@ -14137,7 +14181,7 @@ const TOOLS = {
   add_task: { w: 1, say: a => `Add task "${a.title}" for ${a.date}${a.time ? ' at ' + a.time : ''}, ${a.priority} priority`, run: a => {
     write('tasks', () => DB.push('tasks', { id: DB.id(), done: false, createdAt: new Date().toISOString(), title: a.title, desc: '', type: 'personal', priority: a.priority, date: a.date, time: a.time, repeat: 'none', customDays: '', period: a.time ? periodNow(+a.time.slice(0, 2)) : '' }));
     return 'Task added: ' + a.title; } },
-  complete_task: { w: 1, find: a => findTask(a, true), say: a => `Mark task "${a.item.title}" done`, run: a => { write('tasks', () => DB.update('tasks', a.item.id, { done: true })); return 'Done: ' + a.item.title; } },
+  complete_task: { w: 1, find: a => { const r = taskTarget(a.query, true); a.item = r.item || null; return r.item ? '' : r.err; }, say: a => `Mark task "${a.item.title}" (${a.item.date || 'no date'}) done\n${tickTxt(a.item.done)} → ${tickTxt(true)}`, run: a => { write('tasks', () => DB.update('tasks', a.item.id, { done: true })); return 'Done: ' + a.item.title; } },
   edit_task: { w: 1, find: a => findTask(a), say: a => `Change task "${a.item.title}": ${a.label}`, run: a => { write('tasks', () => DB.update('tasks', a.item.id, a.change)); return 'Task updated: ' + a.label; } },
   delete_task: { w: 1, danger: 1, find: a => findTask(a), say: a => `Delete task "${a.item.title}"`, run: a => { write('tasks', () => DB.remove('tasks', a.item.id)); return 'Deleted. Say "undo" to bring it back.'; } },
   add_goal: { w: 1, say: a => `Add goal "${a.title}"${a.deadline ? ' by ' + a.deadline : ''}`, run: a => {
@@ -14196,7 +14240,7 @@ Object.assign(TOOLS, {
   check_item: { w: 1, find: a => { const flat = []; DB.get('checklists').forEach(c => (c.items || []).forEach(it => { if (!it.done) flat.push({ c, it, text: it.text }); })); a.item = pick(flat, a.query, 'text'); return a.item ? '' : `I couldn't find an open checklist item like "${a.query}".`; },
     say: a => `Tick "${a.item.it.text}" in checklist "${a.item.c.title}"`, run: a => { write('checklists', () => { const arr = DB.get('checklists'), c = arr.find(x => x.id === a.item.c.id), it = c && c.items.find(i => i.id === a.item.it.id); if (it) it.done = true; DB.set('checklists', arr); }); return 'Ticked: ' + a.item.it.text; } },
   delete_habit: { w: 1, danger: 1, find: findHabit, say: a => `Delete habit "${a.item.name}"`, run: a => { write('habits', () => DB.remove('habits', a.item.id)); return 'Deleted. Say "undo" to bring it back.'; } },
-  reopen_task: { w: 1, find: a => { a.item = pick(DB.get('tasks').filter(x => x.done), a.query, 'title'); return a.item ? '' : `I couldn't find a finished task like "${a.query}".`; }, say: a => `Re-open task "${a.item.title}"`, run: a => { write('tasks', () => DB.update('tasks', a.item.id, { done: false })); return 'Re-opened: ' + a.item.title; } },
+  reopen_task: { w: 1, find: a => { const r = taskTarget(a.query, false); a.item = r.item || null; return r.item ? '' : r.err; }, say: a => `Untick task "${a.item.title}" (${a.item.date || 'no date'})\n${tickTxt(a.item.done)} → ${tickTxt(false)}`, run: a => { write('tasks', () => DB.update('tasks', a.item.id, { done: false })); return 'Re-opened: ' + a.item.title; } },
 });
 
 const QBANK = {
@@ -14353,7 +14397,8 @@ function parseRules(raw) {
     if (wantsList(l)) return cmd('ai_checklist', { text: t });
   }
   if ((m = t.match(/^(?:tick|check off|check|complete|finish|done)\s+(?:the\s+)?(?:check\s?list\s+)?item\s+(.+)$/i)) || (m = t.match(/^(?:tick|check off|complete)\s+(.+?)\s+(?:in|on|from)\s+(?:the\s+|my\s+)?check\s?list$/i))) return cmd('check_item', { query: m[1] });
-  if ((m = t.match(/^(?:reopen|re-open|uncomplete|unmark)\s+(?:the\s+)?(?:task\s+)?(.+)$/i))) return cmd('reopen_task', { query: m[1] });
+  if ((m = t.match(/^(?:reopen|re-open|uncomplete|unmark|untick|un-tick|uncheck|un-check)\s+(?:the\s+)?(?:task\s+)?(.+)$/i)) || (m = t.match(/^(?:task|todo)\s+(?:reopen|re-open|uncomplete|untick|un-tick|uncheck|undone)\s+(.+)$/i)) || (m = t.match(/^(?:mark|set)\s+(?:the\s+)?(?:task\s+)?(.+?)\s+(?:as\s+)?(?:not\s+(?:done|completed?|finished)|undone|incomplete|unfinished)$/i))) return cmd('reopen_task', { query: m[1] });
+  if ((m = t.match(/^(?:task|todo)\s+(?:complete[d]?|done|finish(?:ed)?|tick(?:ed)?)\s+(.+)$/i))) return cmd('complete_task', { query: m[1] });
   if ((m = l.match(/^(?:i\s+)?(spent|paid|expense|earned|received|income)\s+(?:rs\.?|₹)?\s*([\d,]+(?:\.\d+)?)\s*(?:rs|rupees|₹)?\s*(?:on|for|from)?\s*(.*)$/)))
     return cmd('add_money', { type: /earn|receiv|income/.test(m[1]) ? 'income' : 'expense', amount: +m[2].replace(/,/g, ''), desc: m[3] || m[1] });
   if ((m = t.match(/^(?:complete|finish|mark|done with|tick)\s+(?:the\s+)?(?:task\s+)?(.+?)(?:\s+(?:as\s+)?(?:done|completed?))?$/i))) return cmd('complete_task', { query: m[1] });
@@ -15107,7 +15152,9 @@ function extract(E, s, preset) {
 
 /* ---- finding the record you mean ---- */
 function cands(E, q) {
-  const rows = eGet(E); q = String(q || '').toLowerCase().trim(); if (!q) return [];
+  let rows = eGet(E); q = String(q || '').toLowerCase().trim();
+  if (E === ENT.task && q) { const w = taskWhen(q); if (w.date) { q = w.rest.toLowerCase().trim(); rows = rows.filter(r => r.date === w.date); } }      // a date you said (today, yesterday, 17 Dec ...) picks that day's task
+  if (!q) return [];
   const w = q.split(/\s+/).filter(x => !GSTOP.has(x) || x.length > 3); if (!w.length) return [];
   return rows.map(r => { const t = (eLab(E, r) + ' ' + (r[E.ti] || '') + ' ' + (r.date || '') + ' ' + (r.symbol || '')).toLowerCase(); const sc = t === q ? 3 : w.filter(a => t.includes(a)).length / w.length; return { r, sc }; })
     .filter(x => x.sc >= 0.5).sort((a, b) => b.sc - a.sc).map(x => x.r);
@@ -15115,10 +15162,10 @@ function cands(E, q) {
 function resolveRec(E, q, then, what) {
   q = String(q || '').trim(); const rows = eGet(E);
   if (!q || /^(it|that|this|the same|same one|last one|the last one|previous|that one)$/i.test(q)) { const r = (mem.ent === ENT_KEY(E) && rows.find(x => x.id === mem.id)) || (!q ? null : rows[rows.length - 1]); if (r) return then(r); }
-  if (!q) { if (!rows.length) return say(`You have no ${E.n}s yet. Say "add ${E.n}" to create one.`); return chips(`Which ${E.n} do you want to ${what}?`, rows.slice(-6).reverse().map(r => ({ label: eLab(E, r).slice(0, 38), fn: () => then(r) }))); }
-  const c = cands(E, q); if (!c.length) { const near = rows.slice(-5).reverse(); return near.length ? chips(`I could not find a ${E.n} like "${q}". Did you mean one of these?`, near.map(r => ({ label: eLab(E, r).slice(0, 38), fn: () => then(r) }))) : say(`You have no ${E.n}s yet.`); }
+  if (!q) { if (!rows.length) return say(`You have no ${E.n}s yet. Say "add ${E.n}" to create one.`); return chips(`Which ${E.n} do you want to ${what}?`, rows.slice(-6).reverse().map(r => ({ label: rLab(E, r), fn: () => then(r) }))); }
+  const c = cands(E, q); if (!c.length) { const near = rows.slice(-5).reverse(); return near.length ? chips(`I could not find a ${E.n} like "${q}". Did you mean one of these?`, near.map(r => ({ label: rLab(E, r), fn: () => then(r) }))) : say(`You have no ${E.n}s yet.`); }
   if (c.length === 1 || eLab(E, c[0]).toLowerCase() === q.toLowerCase()) return then(c[0]);
-  return chips(`${c.length} ${E.n}s match "${q}". Which one?`, c.slice(0, 6).map(r => ({ label: eLab(E, r).slice(0, 38), fn: () => then(r) })));
+  return chips(`${c.length} ${E.n}s match "${q}". Which one?`, c.slice(0, 6).map(r => ({ label: rLab(E, r), fn: () => then(r) })));
 }
 const ENT_KEY = E => Object.keys(ENT).find(k => ENT[k] === E);
 /* after every change the system re-reads the data to CHECK it worked, then reports which tab was updated (refresh() already redraws the related tabs) */
@@ -15316,8 +15363,27 @@ function followHint(ek, r) {                                // proactive next st
   const t = tips[ek]?.(); if (t) bubble('💡 ' + t.trim(), 'ai', 'sys');
 }
 
+/* "complete / done / tick / untick <task> [today | yesterday | 17 Dec]": find the right day's task, READ its tick, only ask when something will really change */
+function taskStateFlow(text) {
+  const E = ENT.task, want = !UNDO_RX.test(text);
+  let t = String(text).replace(UNDO_RX, ' ').replace(/\b(?:as\s+|to\s+)?(?:done|complete[sd]?|finish(?:ed)?|tick(?:ed)?|check(?:ed)?(?:\s+off)?)\b/gi, ' ');
+  const w = taskWhen(t); t = stripQ(w.rest.replace(/\b(?:task|tasks|todo|to-?do|mark|set|please|the|my|as|is|for|on|of|from|in)\b/gi, ' ').replace(FILL, ' '));
+  const decide = r => { if (!!r.done === want) { const oth = taskMatches(r.title).filter(o => o !== r && !!o.done !== want).slice(0, 4).map(o => o.date).filter(Boolean);
+      return say(`"${r.title}" (${r.date || 'no date'}) is already ${tickTxt(r.done)}, so nothing to change.` + (oth.length ? `\nNot ${want ? 'done' : 'ticked'} on: ${oth.join(', ')}. Say the date, e.g. "${want ? 'complete' : 'untick'} ${r.title} on ${oth[0]}".` : '')); }
+    return confirmEdit('task', r, { done: want }); };
+  if (!t || /^(it|that|this|the same|same one|that one|last one|the last one|previous)$/i.test(t)) return resolveRec(E, t, decide, want ? 'complete' : 'untick');
+  let m = taskMatches(t); if (!m.length) return resolveRec(E, t, decide, want ? 'complete' : 'untick');
+  const all = m, td = addDays(0);
+  if (w.date) { m = m.filter(x => x.date === w.date); if (!m.length) return chips(`No task like "${t}" on ${w.date}. Did you mean one of these?`, all.slice(0, 6).map(r => ({ label: rLab(E, r), fn: () => decide(r) }))); }
+  else { const t0 = m.filter(x => x.date === td); if (t0.length) m = t0; }
+  const c = m.filter(x => !!x.done !== want); if (c.length) m = c;
+  if (m.length === 1) return decide(m[0]);
+  return chips(`${m.length} tasks match "${t}". Which one?`, m.slice(0, 6).map(r => ({ label: rLab(E, r), fn: () => decide(r) })));
+}
+
 /* ---- edit ---- */
 function startEdit(ek, text, ai) {
+  if (ek === 'task' && (STATE_RX.test(text) || UNDO_RX.test(text)) && !/\b(rename|reschedule|change|update|modify|edit|move|priority)\b/i.test(text)) return taskStateFlow(text);
   const E = ENT[ek]; let q = text, change = null, m;
   const fields = E.editFields || E.f.filter(f => !(E.noEdit || []).includes(f.k));
   const E2 = E.editFields ? { ...E, f: fields } : E;
@@ -15337,11 +15403,12 @@ function askEditField() {
 }
 const callOpen = (fn, id) => { try { const E = null; window[fn](id); say('Opened the edit form. Change it there and press Save.', 'sys'); } catch (e) { say('I could not open the form. Open the tab and use the ✏️ button.', 'sys'); } };
 function confirmEdit(ek, r, change) {
-  const E = ENT[ek], desc = Object.entries(change).map(([k, v]) => { const f = E.f.find(x => x.k === k) || { l: k, t: 'text' }; return `${f.l}: ${fmtV(f, r[k])} → ${fmtV(f, v)}`; }).join('\n');
+  if (ek === 'task' && Object.keys(change).length === 1 && 'done' in change && !!r.done === !!change.done) return say(`"${r.title}" (${r.date || 'no date'}) is already ${tickTxt(r.done)}, so nothing to change.`);
+  const E = ENT[ek], desc = Object.entries(change).map(([k, v]) => { if (E === ENT.task && k === 'done') return 'Status: ' + tickTxt(r.done) + ' → ' + tickTxt(v); const f = E.f.find(x => x.k === k) || { l: k, t: 'text' }; return `${f.l}: ${fmtV(f, r[k])} → ${fmtV(f, v)}`; }).join('\n');
   if (E === ENT.trade && ('entry' in change || 'exit' in change || 'qty' in change)) { const n = E.build({ ...r, ...change, result: change.result || (r.result === 'ongoing' ? undefined : r.result) }); change = { ...change, pnl: n.pnl, exit: n.exit, result: change.result || n.result }; }
   if (E === ENT.task && change.time) change = { ...change, period: periodNow(+change.time.slice(0, 2)) };
   if (E === ENT.money && change.desc && !change.category) change = { ...change, category: catOf(change.desc) };
-  choice(`Change ${E.n} "${eLab(E, r)}"?\n${desc}`, [{ label: '✅ Yes, change it', fn: () => { try { write(E.db, () => E.set ? eSet(E, eGet(E).map(x => x.id === r.id ? { ...x, ...change } : x)) : DB.update(E.db, r.id, change)); remember_(ek, r); done(`✅ Updated ${E.n}: ${eLab(E, r)}`, E, 'edit', r.id, change); } catch (e) { say('❌ ' + fmtErr(e)); } } }, { label: '❌ No', fn: () => say('Cancelled. Nothing was changed.', 'sys') }]);
+  choice(`Change ${E.n} "${eLab(E, r)}"${E === ENT.task && r.date ? " (" + r.date + ")" : ""}?\n${desc}`, [{ label: '✅ Yes, change it', fn: () => { try { write(E.db, () => E.set ? eSet(E, eGet(E).map(x => x.id === r.id ? { ...x, ...change } : x)) : DB.update(E.db, r.id, change)); remember_(ek, r); done(`✅ Updated ${E.n}: ${eLab(E, r)}`, E, 'edit', r.id, change); } catch (e) { say('❌ ' + fmtErr(e)); } } }, { label: '❌ No', fn: () => say('Cancelled. Nothing was changed.', 'sys') }]);
 }
 /* ---- delete / copy ---- */
 function startDelete(ek, q) {
@@ -15940,7 +16007,8 @@ function brainRun(v, text, tab) {
     }
     case 'complete': {
       let tgt = String(v.target || '').trim() || inferEditTarget(E, text, {});
-      return startEdit(ek, (tgt || text || '') + ' done') || true;
+      const wd = taskWhen(text || ''), un = UNDO_RX.test(text || '');
+      return startEdit(ek, (tgt || text || '') + (wd.date && !taskWhen(tgt || '').date ? ' on ' + wd.date : '') + (un ? ' untick' : ' done')) || true;
     }
     case 'delete': {
       let tgt = String(v.target || '').trim() || inferEditTarget(E, text, {});
