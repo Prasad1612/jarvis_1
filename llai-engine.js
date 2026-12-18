@@ -17,9 +17,7 @@ const MODELS = {
          url: 'https://huggingface.co/litert-community/gemma-3-270m-it/resolve/main/gemma3-270m-it-q8-web.task' },
   lrt: { engine: 'litertlm', tier: 'tiny', label: 'Gemma 3 270M · LiteRT-LM (experimental)', file: 'll-model-270m.litertlm', ext: 'litertlm', mb: 304,
          url: 'https://huggingface.co/litert-community/gemma-3-270m-it/resolve/main/gemma3-270m-it-q8.litertlm' },   // gated: needs token or file import
-  /* Under 500 MB, better at agent tasks than 270M. sys = has a real system role; json = fmt 'auto' asks these for JSON */
-  lfm: { engine: 'wllama3', tier: 'small', fam: 'lfm', think: 'prompt', tools: 'native', nocache: true, sys: true, json: true, label: 'LFM2.5 350M · CPU (GGUF)', file: 'll-model-lfm.gguf', ext: 'gguf', mb: 229,
-         url: 'https://huggingface.co/LiquidAI/LFM2.5-350M-GGUF/resolve/main/LFM2.5-350M-Q4_K_M.gguf' },
+  /* Small models, better at agent tasks than 270M. sys = has a real system role; json = fmt 'auto' asks these for JSON */
   qwen: { engine: 'wllama3', tier: 'small', fam: 'qwen3', think: 'native', tools: 'native', sys: true, json: true, label: 'Qwen3 0.6B · CPU (GGUF)', file: 'll-model-qwen.gguf', ext: 'gguf', mb: 397,
          url: 'https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf' },
   qwenl: { engine: 'litertlm', tier: 'small', fam: 'qwen3', think: 'native', tools: 'native', sys: true, label: 'Qwen3 0.6B · LiteRT-LM WebGPU (experimental)', file: 'll-model-qwen.litertlm', ext: 'litertlm', mb: 614,
@@ -27,18 +25,9 @@ const MODELS = {
   qwenl4: { engine: 'litertlm', tier: 'small', fam: 'qwen3', think: 'native', tools: 'native', sys: true, label: 'Qwen3 0.6B · LiteRT-LM WebGPU int4 (343 MB)', file: 'll-model-qwen4.litertlm', ext: 'litertlm', mb: 343,
          url: 'https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm' },
   /* family (fam) decides the chat format and the thinking markers; think: 'native' = the chat template has an on/off switch (Qwen3, Qwen3.5), 'prompt' = asked with a tag prompt */
-  q25: { engine: 'wllama3', tier: 'small', fam: 'qwen25', tools: 'native', sys: true, json: true, label: 'Qwen2.5 0.5B · CPU (GGUF)', file: 'll-model-qwen25.gguf', ext: 'gguf', mb: 491,
-         url: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf' },
-  q25t: { engine: 'mediapipe', tier: 'small', fam: 'qwen25', sys: true, label: 'Qwen2.5 0.5B · WebGPU .task (experimental)', file: 'll-model-qwen25.task', ext: 'task', mb: 547,
-         url: 'https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct/resolve/main/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task' },
   q35: { engine: 'wllama3', tier: 'small', fam: 'qwen35', think: 'native', tools: 'native', sys: true, json: true, label: 'Qwen3.5 0.8B · CPU (GGUF)', file: 'll-model-qwen35.gguf', ext: 'gguf', mb: 533,
          url: 'https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf' },
   q35l: { engine: 'litertlm', tier: 'small', fam: 'qwen35', think: 'native', sys: true, label: 'Qwen3.5 0.8B · LiteRT-LM (import a file)', file: 'll-model-qwen35.litertlm', ext: 'litertlm', mb: 800, url: '' },
-  gran: { engine: 'wllama3', tier: 'small', fam: 'granite', think: 'prompt', tools: 'native', nocache: true, sys: true, json: true, label: 'Granite 4.0 H 350M · CPU (GGUF)', file: 'll-model-granite.gguf', ext: 'gguf', mb: 240,
-         url: 'https://huggingface.co/unsloth/granite-4.0-h-350m-GGUF/resolve/main/granite-4.0-h-350m-Q4_K_M.gguf' },
-  granl: { engine: 'litertlm', tier: 'small', fam: 'granite', think: 'prompt', sys: true, label: 'Granite 4.0 H 350M · LiteRT-LM (experimental, untested)', file: 'll-model-granite.litertlm', ext: 'litertlm', mb: 481,
-         url: 'https://huggingface.co/litert-community/granite-4.0-h-350m/resolve/main/granite-4.0-h-350m_int8_gpu.litertlm' },
-  lfml: { engine: 'litertlm', tier: 'small', fam: 'lfm', sys: true, label: 'LFM2.5 350M · LiteRT-LM (import a file)', file: 'll-model-lfm.litertlm', ext: 'litertlm', mb: 400, url: '' },
   e2bg: { engine: 'wllama3', label: 'Gemma 4 E2B · CPU (GGUF)', file: 'll-model-e2b.gguf', ext: 'gguf', mb: 3200, rich: true, url: '' },   // import a Gemma 4 E2B .gguf (Q4_K_M ~3.2 GB); wllama 3.x knows the gemma4 architecture
   srv: { engine: 'server', label: 'Gemma 4 E2B · Phone server', file: '', ext: null, mb: 0, rich: true, noFile: true },   // no file in the browser: talks to llama-server running natively on the phone (Termux)
   e2b: { engine: 'litertlm', label: 'Gemma 4 E2B · WebGPU', file: 'll-model.litertlm', ext: 'litertlm', mb: 2500, full: true,   // full = thinking, image, audio, video, MTP
@@ -52,6 +41,12 @@ const ls = { get: k => { try { return localStorage.getItem('llai_' + k); } catch
              del: k => { try { localStorage.removeItem('llai_' + k); } catch {} } };
 const H = { status: () => {}, progress: () => {} };
 if (ls.get('fix') !== 'cpu-2') { for (const id in MODELS) { ls.del('bad2_' + id); ls.del('ok2_' + id); ls.del('safe_' + id); ls.del('crash_' + id); } ls.set('fix', 'cpu-2'); }   // one-time reset: earlier failures were caused by wllama 3 offloading to WebGPU   // engines flagged as failed before the float32 fix get a fresh chance
+/* One-time cleanup: LFM2.5 350M, Granite 4.0 H 350M and Qwen2.5 0.5B were removed. Free their saved files and settings. */
+if (ls.get('rm1') !== '1') { ls.set('rm1', '1');
+  const gone = { lfm: 'll-model-lfm.gguf', lfml: 'll-model-lfm.litertlm', gran: 'll-model-granite.gguf', granl: 'll-model-granite.litertlm', q25: 'll-model-qwen25.gguf', q25t: 'll-model-qwen25.task' };
+  for (const id in gone) { for (const k of ['bad2_', 'ok2_', 'safe_', 'crash_', 's_']) ls.del(k + id); if (ls.get('last') === id) ls.del('last'); }
+  (async () => { try { const r = await navigator.storage.getDirectory(); for (const f of Object.values(gone)) try { await r.removeEntry(f); } catch {} } catch {}
+                 try { const c = await caches.open('ll-llai-models'); for (const f of Object.values(gone)) await c.delete('/' + f); } catch {} })(); }
 /* Performance profile (Settings): light = coolest / least battery, balanced = default, fast = most CPU.
    Threads beyond 4 barely speed up a 0.3 to 0.8B model but heat a phone, so even 'fast' is capped. */
 const perfName = () => { const p = ls.get('perf'); return p === 'light' || p === 'fast' ? p : 'balanced'; };
@@ -62,17 +57,13 @@ function perf(mobile, cores) {
   return { threads: mobile ? Math.min(3, half) : Math.max(2, Math.min(4, half)), batch: mobile ? 128 : 256, ctxCap: mobile ? 2048 : 4096, extraThink: mobile ? 300 : 600, name: p };
 }
 /* ───── Sampling: official recommendation per model, optional per-model overrides from Settings ─────
-   Sources: Gemma 3 + Gemma 4 model cards (T 1.0, top-k 64, top-p 0.95), LiquidAI LFM2.5-350M card (T 0.1, top-k 50, repeat 1.05),
-   IBM Granite 4.0 docs (T 0, top-k 0, top-p 1), Qwen3 model card (thinking T 0.6 / p 0.95 / k 20, non-thinking T 0.7 / p 0.8 / k 20).
+   Sources: Gemma 3 + Gemma 4 model cards (T 1.0, top-k 64, top-p 0.95), Qwen3 model card (thinking T 0.6 / p 0.95 / k 20, non-thinking T 0.7 / p 0.8 / k 20).
    top-k 0 and top-p 1 and repeat 1 mean "off". */
 const OFFICIAL = {
   gemma3: { temp: 1.0, k: 64, p: 0.95, rp: 1.0 },
   gemma4: { temp: 1.0, k: 64, p: 0.95, rp: 1.0 },
-  lfm:    { temp: 0.1, k: 50, p: 1.0,  rp: 1.05 },
-  granite:{ temp: 0.0, k: 0,  p: 1.0,  rp: 1.0 },
   qwen3:  { temp: 0.7, k: 20, p: 0.8,  rp: 1.0, think: { temp: 0.6, k: 20, p: 0.95, rp: 1.0 } },
-  qwen35: { temp: 0.7, k: 20, p: 0.8,  rp: 1.0, think: { temp: 1.0, k: 20, p: 0.95, rp: 1.0 } },
-  qwen25: { temp: 0.7, k: 20, p: 0.8,  rp: 1.05 }
+  qwen35: { temp: 0.7, k: 20, p: 0.8,  rp: 1.0, think: { temp: 1.0, k: 20, p: 0.95, rp: 1.0 } }
 };
 const famOf = id => { const m = MODELS[id] || {}; return m.fam || (id === 'e2b' || id === 'e2bg' || id === 'srv' ? 'gemma4' : 'gemma3'); };
 const official = (id, think) => { const b = OFFICIAL[famOf(id)] || OFFICIAL.gemma3; return { temp: b.temp, k: b.k, p: b.p, rp: b.rp, ...(think && b.think ? b.think : {}) }; };
@@ -591,6 +582,7 @@ async function start(id, opt, explicit, epoch) {
   H.status('Ready: ' + m.label + featTail());
 }
 async function load(choice = 'auto', opt = {}) {
+  if (choice !== 'auto' && !MODELS[choice]) choice = 'auto';      // a saved choice that no longer exists (removed model) falls back to Auto
   if (S.h && (choice === 'auto' || choice === S.id) && (!MODELS[S.id].full || featKey(opt) === S.key)) return S.id;      // E2B reloads when image / audio / MTP switches changed
   if (S.loading) return S.loading;
   await close();
@@ -639,7 +631,7 @@ async function generate(messages, o = {}) {
     H.status('Engine crashed, reloading ' + m.label + ' in safe mode…');
     try { await load(id, { _safe: true }); const r = await generate1(messages, { ...o, think: false, maxTokens: Math.min(o.maxTokens || 160, 160), _retry: 1 }); ls.set('safe_' + id, '1'); return r; }
     catch (e2) { await close(); markBad(id); ls.del('safe_' + id);
-      throw new Error(fmtErr(e2) + ' · ' + m.label + ' crashed twice on this device, so it was unloaded and will not be picked automatically. Try another model (Qwen3 0.6B or LFM2.5 350M GGUF), or the .litertlm version if your phone has WebGPU.'); }
+      throw new Error(fmtErr(e2) + ' · ' + m.label + ' crashed twice on this device, so it was unloaded and will not be picked automatically. Try another model (Qwen3 0.6B or Gemma 3 270M GGUF), or the .litertlm version if your phone has WebGPU.'); }
   }
 }
 async function generate1(messages, o = {}) {
@@ -656,9 +648,10 @@ async function generate1(messages, o = {}) {
   catch (e) { if (CRASH.test(fmtErr(e))) S.crashId = S.id; throw new Error(fmtErr(e)); }
   finally { S.busy = false; }
 }
-/* file name -> family -> engine id. Order matters: Qwen3.5 / Qwen2.5 before Qwen3. */
+/* file name -> family -> engine id. Order matters: Qwen3.5 / Qwen2.5 before Qwen3 (Qwen2.5 is only matched so it can be refused). */
 const FAMS = [['qwen35', /qwen[-_ .]?3[-_.]?5/i], ['qwen25', /qwen[-_ .]?2[-_.]?5/i], ['qwen3', /qwen[-_ .]?3/i], ['lfm', /lfm[-_ .]?2/i], ['granite', /granite/i]];
-const MATCH = { qwen35: { gguf: 'q35', litertlm: 'q35l' }, qwen25: { gguf: 'q25', task: 'q25t' }, qwen3: { gguf: 'qwen', litertlm: 'qwenl' }, lfm: { gguf: 'lfm', litertlm: 'lfml' }, granite: { gguf: 'gran', litertlm: 'granl' } };
+const MATCH = { qwen35: { gguf: 'q35', litertlm: 'q35l' }, qwen3: { gguf: 'qwen', litertlm: 'qwenl' } };
+const REMOVED_FAMS = { qwen25: 'Qwen2.5', lfm: 'LFM2.5', granite: 'Granite' };      // recognised only so an imported file gets a clear message instead of loading as Gemma 3
 const matchFamily = name => { const f = FAMS.find(x => x[1].test(name)); return f ? f[0] : null; };
 async function importFile(file) {
   const ext = (file.name.split('.').pop() || '').toLowerCase();
@@ -666,6 +659,7 @@ async function importFile(file) {
   let id = Object.keys(MODELS).find(k => MODELS[k].ext === ext && !MODELS[k].fam);
   if (ext === 'litertlm') id = /270m/i.test(file.name) ? 'lrt' : 'e2b';
   const fam = matchFamily(file.name);                                   // model family from the file name -> the right engine, chat format and thinking markers
+  if (fam && REMOVED_FAMS[fam]) throw new Error(REMOVED_FAMS[fam] + ' models are no longer supported in this app. Use a Gemma 3 270M, Qwen3, Qwen3.5 or Gemma 4 E2B file.');
   if (fam && MATCH[fam] && MATCH[fam][ext]) id = MATCH[fam][ext];
   else if (fam && MATCH[fam]) throw new Error('A ' + fam + ' model is not supported as .' + ext + ' (use ' + Object.keys(MATCH[fam]).map(x => '.' + x).join(' or ') + ').');
   if (ext === 'gguf' && (/e2b|e4b|gemma[-_ .]?4/i.test(file.name) || file.size > 1.2e9)) id = 'e2bg';      // Gemma 4 E2B .gguf -> wllama 3 adapter (270M .gguf keeps the old one)

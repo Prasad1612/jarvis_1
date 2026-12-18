@@ -13660,7 +13660,7 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
 (() => {
 const P = 'll_ai_', LS = k => localStorage.getItem(P + k), SS = (k, v) => localStorage.setItem(P + k, v);
 const cfg = { on: LS('on') === '1', smart: LS('smart') === '1', speak: LS('speak') !== '0', confirm: LS('confirm') !== '0', hands: LS('hands') === '1',
-  lang: LS('lang') || 'en-IN', tok: LS('tok') || '', eng2: LS('eng2') || 'auto', surl: LS('surl') || 'http://127.0.0.1:8080', curl: LS('curl') || '', mode: LS('mode') || 'normal', route: ['rules', 'mixed', 'ai'].includes(LS('route')) ? LS('route') : 'mixed', min: LS('min') === '1', prov: LS('prov') === 'gemini' ? 'gemini' : 'local', gkey: LS('gkey') || '', gmodel: LS('gmodel') || 'gemini-3.8-flash', fmt: ['lines', 'json'].includes(LS('fmt')) ? LS('fmt') : 'auto',
+  lang: LS('lang') || 'en-IN', tok: LS('tok') || '', eng2: (['lfm','lfml','gran','granl','q25','q25t'].includes(LS('eng2')) ? 'auto' : LS('eng2')) || 'auto', surl: LS('surl') || 'http://127.0.0.1:8080', curl: LS('curl') || '', mode: LS('mode') || 'normal', route: ['rules', 'mixed', 'ai'].includes(LS('route')) ? LS('route') : 'mixed', min: LS('min') === '1', prov: LS('prov') === 'gemini' ? 'gemini' : 'local', gkey: LS('gkey') || '', gmodel: LS('gmodel') || 'gemini-3.8-flash', fmt: ['lines', 'json'].includes(LS('fmt')) ? LS('fmt') : 'auto',
   think: LS('think') === '1', gthink: ['low', 'medium', 'high', 'dynamic'].includes(LS('gthink')) ? LS('gthink') : 'medium', showthink: LS('showthink') !== '0',
   vis: LS('vis') !== '0', aud: LS('aud') !== '0', mtp: LS('mtp') !== '0', vframes: [4, 6, 8].includes(+LS('vframes')) ? +LS('vframes') : 6, view: ['float', 'side', 'full'].includes(LS('view')) ? LS('view') : 'float' };
 cfg.smart = cfg.route !== 'rules'; cfg.aionly = cfg.route === 'ai';
@@ -14387,7 +14387,7 @@ function chatBudget() {
   if (useGem()) return { turns: 10, chars: 900, window: 6000, keepFull: 6, sumN: 6, kwU: 8, kwA: 10 };      // Gemini: long window
   const id = window.LLAI?.activeId || cfg.eng2 || '';
   if (id === 'e2b' || id === 'e2bg' || id === 'srv' || /E2B|E4B/i.test(window.LLAI?.active?.label || '')) return { turns: 8, chars: 700, window: 4500, keepFull: 5, sumN: 6, kwU: 8, kwA: 10 };  // Gemma 4 E2B
-  if (window.LLAI?.active?.tier === 'small') return { turns: 6, chars: 500, window: 2200, keepFull: 3, sumN: 4, kwU: 6, kwA: 8 };      // LFM2.5 350M / Qwen3 0.6B
+  if (window.LLAI?.active?.tier === 'small') return { turns: 6, chars: 500, window: 2200, keepFull: 3, sumN: 4, kwU: 6, kwA: 8 };      // Qwen3 0.6B / Qwen3.5 0.8B
   return { turns: 4, chars: 280, window: 1200, keepFull: 2, sumN: 3, kwU: 4, kwA: 5 };    // 270M: keep 2 turns in full, older ones squeezed to a few keywords                    // Gemma 3 270M
 }
 /* Extractive keyword summary: no paraphrasing, just the most telling words the text already contains (numbers, names, rare words), in original order. */
@@ -17175,17 +17175,11 @@ function ui() {
      <option value="cpu">Gemma 3 270M · CPU (phone and desktop, ~278 MB)</option>
      <option value="gpu">Gemma 3 270M · WebGPU .task (HF token or file)</option>
      <option value="lrt">Gemma 3 270M · LiteRT-LM (experimental, HF token or file)</option>
-     <option value="lfm">LFM2.5 350M · GGUF (phone and desktop · best for agent tasks · ~229 MB)</option>
      <option value="qwen">Qwen3 0.6B · GGUF (thinking on/off · ~397 MB)</option>
      <option value="q35">Qwen3.5 0.8B · GGUF (newest Qwen, thinking on/off · ~533 MB)</option>
-     <option value="q25">Qwen2.5 0.5B · GGUF (no thinking, fast · ~491 MB)</option>
-     <option value="gran">Granite 4.0 H 350M · GGUF (IBM, tool calls · ~240 MB)</option>
      <option value="qwenl4">Qwen3 0.6B · LiteRT-LM WebGPU int4 (~343 MB · thinking on/off, tools)</option>
      <option value="qwenl">Qwen3 0.6B · LiteRT-LM WebGPU (experimental · ~614 MB; the 343 MB wi4 file can be imported)</option>
-     <option value="granl">Granite 4.0 H 350M · LiteRT-LM (experimental · ~481 MB)</option>
-     <option value="q25t">Qwen2.5 0.5B · WebGPU .task (experimental · ~547 MB)</option>
      <option value="q35l">Qwen3.5 0.8B · LiteRT-LM (import your file)</option>
-     <option value="lfml">LFM2.5 350M · LiteRT-LM (import your file)</option>
      <option value="e2bg">Gemma 4 E2B · GGUF (desktop CPU only · not for phones)</option>
      <option value="e2b">Gemma 4 E2B · LiteRT-LM (thinking, picture, audio, video, MTP · ~2.5 GB · desktop)</option>
      <option value="srv">Gemma 4 E2B · Phone server (OlliteRT app or llama.cpp · best for phones)</option>
@@ -17201,7 +17195,7 @@ function ui() {
    <label>Gemini API key <input id="llAiGKey" type="password" placeholder="AIza..." autocomplete="off"></label>
    <label>Gemini model name <input type="text" id="llAiGModel" placeholder="gemini-3.8-flash"></label>
    <label>Gemini thinking effort (used when 🧠 Think is on) <select id="llAiGThink"><option value="low">Low (fast)</option><option value="medium">Medium</option><option value="high">High (slow, deepest)</option><option value="dynamic">Auto (model decides)</option></select></label>
-   <label><input type="checkbox" id="llAiShowThink"> Show the thinking in chat (Qwen3, LFM2.5, Granite, Gemma 4 E2B, Gemini): a collapsible 🧠 bubble above the answer</label>
+   <label><input type="checkbox" id="llAiShowThink"> Show the thinking in chat (Qwen3, Gemma 4 E2B, Gemini): a collapsible 🧠 bubble above the answer</label>
    <div class="llai-samp">
     <div class="sp-h"><b>🎛️ Sampling</b><span>for</span><b id="llAiSampFor">this model</b></div>
     <div class="sp-off" id="llAiSampOff"></div>
@@ -17213,7 +17207,7 @@ function ui() {
     </div>
     <div class="sp-btns"><button id="llAiSampReset" class="llai-b" type="button">Reset this model</button><button id="llAiSampResetAll" class="llai-b" type="button">Reset all models</button></div>
     <div class="sp-note">Blank = the model's official value (shown in grey). Saved per model, applied to the next answer. The WebGPU .task model applies changes when it reloads.</div></div>
-   <label>Output format <select id="llAiFmt"><option value="auto">Auto (lines for Gemma 3 270M, JSON for LFM2.5 / Qwen3 GGUF, Gemma 4 E2B / Gemini)</option><option value="lines">Lines (best for small models)</option><option value="json">JSON (larger models)</option></select></label>
+   <label>Output format <select id="llAiFmt"><option value="auto">Auto (lines for Gemma 3 270M, JSON for Qwen3 GGUF, Gemma 4 E2B / Gemini)</option><option value="lines">Lines (best for small models)</option><option value="json">JSON (larger models)</option></select></label>
    <label>Phone server URL (OlliteRT: http://127.0.0.1:8000 · llama.cpp: http://127.0.0.1:8080) <input type="text" id="llAiSrv" placeholder="http://127.0.0.1:8080"></label>
    <label>Custom model URL (optional) <input type="text" id="llAiUrl" placeholder="leave empty to use the default"></label>
    <label>HF Token (only for gated models) <input id="llAiTok" type="password" placeholder="hf_..."></label>
