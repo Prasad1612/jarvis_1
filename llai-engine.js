@@ -530,19 +530,22 @@ const ADAPT = {
           if (sp.answer) o.onToken && o.onToken(sp.answer);
         };
         S.stats = null;
+        const dbg = ls.get('debug') === '1'; let dn = 0;                  // console.log: localStorage.llai_debug = '1' shows what the runtime sends back (to diagnose thinking / tool calls)
+        if (dbg) console.log('[LLAI] ' + m.id + ' think=' + think + ' extra_context=' + JSON.stringify(pf.extra_context || null) + ' tools=' + (tools ? tools.length : 0) + ' payload=' + JSON.stringify(payload).slice(0, 200));
         try {
           for await (const ch of conv.sendMessageStreaming(payload)) {
+            if (dbg && dn++ < 8) console.log('[LLAI] chunk', JSON.stringify(ch).slice(0, 400));
             if (o.signal && o.signal.aborted) { try { conv.cancel(); } catch {} break; }
             if (ch && ch.executor_stats) S.stats = ch.executor_stats;
             if (tools && ch && Array.isArray(ch.tool_calls)) for (const c of ch.tool_calls) { if (!c || !c.function || !c.function.name) continue; const a = c.function.arguments; S.toolCalls.push({ id: c.id || 'call_' + (++CALLN), type: 'function', function: { name: c.function.name, arguments: typeof a === 'string' ? a : JSON.stringify(a || {}) } }); }
-            const rc = ch && ch.channels && (ch.channels.thought || ch.channels.thinking || ch.channels.reasoning);   // reasoning arrives on a separate "thought" channel
-            if (typeof rc === 'string' && rc) reason += rc;
+            let rc = ''; if (ch && ch.channels && typeof ch.channels === 'object') for (const k in ch.channels) if (typeof ch.channels[k] === 'string') rc += ch.channels[k];   // reasoning arrives on a separate channel ("thought"), not in the text
+            if (rc) reason += rc;
             const t = chunkText(ch); if (t) part += t;
-            if (t || rc) { raw = (reason ? '<thinking>' + reason + '</thinking>' : '') + part; emit(); }
+            if (t || rc) { raw = (think && reason) ? '<thinking>' + reason + (part ? '</thinking>' + part : '') : part; emit(); }      // Think OFF: reasoning that still arrives is hidden; Think ON: thinking stays open until the answer starts
           }
         } catch (e) { if (!(o.signal && o.signal.aborted)) throw e; }
         finally { try { conv.delete && conv.delete(); } catch {} }
-        if (m.fam) return shape(raw, o, think, true);
+        if (m.fam) { const fin = shape(raw, o, think, true); return fin || (!think && reason ? reason.trim() : fin); }
         if (!think) return clean(raw);
         const sp = splitThink(raw); S.thought = sp.thought;
         return sp.answer || (sp.thinking ? '' : raw.replace(/<\/?(?:thinking|answer)>/g, '').trim());       // never lose a reply just because the tags were skipped
