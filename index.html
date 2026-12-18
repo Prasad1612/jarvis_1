@@ -2883,6 +2883,17 @@ body.llai-vdrag{user-select:none;-webkit-user-select:none;cursor:row-resize!impo
 #llAi.setfull>.llai-set{display:block;position:relative!important;inset:auto!important;width:auto!important;flex:1 1 auto;min-height:0;max-height:none!important;overflow-y:auto;box-shadow:none!important;border:0!important}
 #llAi.setfull>.llai-set>summary{position:sticky;top:0;bottom:auto;border-top:0;border-bottom:1px solid var(--border);pointer-events:auto}
 #llAi#llAi.setfull .llai-set-body{height:auto;max-height:none;overflow:visible;max-width:960px;margin:0 auto;width:100%;box-sizing:border-box;padding:14px}
+/* ---- Settings & Model Status: round scroll button (down arrow while more below, up arrow at the end) ---- */
+#llAi .llai-sdn-w{position:sticky;bottom:0;height:0;z-index:7;pointer-events:none}
+#llAi .llai-sdn{position:absolute;right:14px;bottom:12px;width:28px;height:28px;padding:0;border-radius:50%;display:none;place-items:center;pointer-events:auto;cursor:pointer;line-height:1;background:#2b2f3b;color:#aeb3c2;border:1px solid #3b4050;box-shadow:0 2px 8px rgba(0,0,0,.35);transition:opacity .15s,background .15s}
+#llAi .llai-sdn.on{display:grid}
+#llAi .llai-sdn:hover,#llAi .llai-sdn:active{background:#343947;color:#e5e8f0;border-color:#4a5062}
+#llAi .llai-sdn svg{display:block;stroke-width:3}
+body.light-theme #llAi .llai-sdn{background:#fff;color:#4b5263;border:1px solid #d3d8e2;box-shadow:0 2px 8px rgba(20,25,40,.16)}
+body.light-theme #llAi .llai-sdn:hover,body.light-theme #llAi .llai-sdn:active{background:#f1f3f8;color:#1f2430;border-color:#b9c0cf}
+/* arrow buttons (chat + Settings & Model Status): fade out after 2 s, normal look again on hover / scroll / touch */
+#llAi #llAiDown.llai-fade,#llAi .llai-sdn.llai-fade{opacity:0;transition:opacity .6s}
+#llAi #llAiDown.llai-fade:hover,#llAi #llAiDown.llai-fade:active,#llAi #llAiDown.llai-fade:focus-visible,#llAi .llai-sdn.llai-fade:hover,#llAi .llai-sdn.llai-fade:active,#llAi .llai-sdn.llai-fade:focus-visible{opacity:1;transition:opacity .15s}
 #llAi.setfull .llai-sgrip{display:none}
 /* analytics sub tabs + review */
 .an-subnav{display:flex;gap:6px;margin:0 0 14px;border-bottom:1px solid var(--border);overflow-x:auto}
@@ -19082,6 +19093,58 @@ function lrnClearFilters(){['learningFilter','learningSource','learningTag'].for
     g.addEventListener('pointermove',mv);g.addEventListener('pointerup',up);g.addEventListener('pointercancel',up);},true);
   document.addEventListener('dblclick',e=>{if(e.target.closest&&e.target.closest('.llai-sgrip')){box().style.removeProperty('--llai-seth');try{localStorage.removeItem(SK);}catch(x){}}});
   let n=0;const iv=setInterval(()=>{if(box()){const s=+localStorage.getItem(SK);if(s)apply(clamp(s));clearInterval(iv);}else if(++n>40)clearInterval(iv);},300);
+
+  /* round scroll button inside Settings & Model Status: down arrow while there is more below, up arrow once at the end */
+  (function(){
+    const DOWN='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
+          UP  ='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
+    const canScroll=el=>{if(!el)return false;const o=getComputedStyle(el).overflowY;return(o==='auto'||o==='scroll')&&el.scrollHeight-el.clientHeight>6;};
+    // which element scrolls depends on the view: the body (floating / side panel) or the whole panel (desktop full / Settings full screen)
+    const scroller=d=>{const b=d.querySelector('.llai-set-body');return canScroll(b)?b:canScroll(d)?d:null;};
+    function ensure(d){
+      let w=d.querySelector(':scope>.llai-sdn-w');
+      if(!w){w=document.createElement('div');w.className='llai-sdn-w';
+        w.innerHTML='<button type="button" class="llai-sdn" aria-label="Scroll"></button>';d.appendChild(w);
+        w.querySelector('.llai-sdn').addEventListener('click',e=>{e.preventDefault();e.stopPropagation();
+          const s=scroller(d);if(!s)return;const atEnd=s.scrollTop+s.clientHeight>=s.scrollHeight-8;
+          s.scrollTo({top:atEnd?0:s.scrollHeight,behavior:'smooth'});});}
+      return w.querySelector('.llai-sdn');
+    }
+    function paint(d){
+      const btn=ensure(d);if(d.lastElementChild!==btn.parentNode)d.appendChild(btn.parentNode);   // keep it the last child so it sticks to the bottom
+      const s=d.open?scroller(d):null;
+      if(!s){btn.classList.remove('on');return;}
+      const atEnd=s.scrollTop+s.clientHeight>=s.scrollHeight-8;
+      btn.classList.add('on');
+      if(btn.dataset.m!==(atEnd?'up':'down')){btn.dataset.m=atEnd?'up':'down';btn.innerHTML=atEnd?UP:DOWN;
+        btn.title=atEnd?'Back to the top':'Scroll to the bottom';btn.setAttribute('aria-label',btn.title);}
+    }
+    let n=0;const iv=setInterval(()=>{const b=document.getElementById('llAi'),d=b&&b.querySelector(':scope>.llai-set');
+      if(d){clearInterval(iv);const go=()=>paint(d);
+        d.addEventListener('scroll',go,true);d.addEventListener('toggle',go);window.addEventListener('resize',go);
+        setInterval(go,500);go();}
+      else if(++n>40)clearInterval(iv);},300);
+  })();
+})();
+
+/* ===== Arrow buttons (chat + Settings & Model Status): fade out 2 s after they appear or after the last scroll; hover / touch brings them back ===== */
+(function(){
+  const FADE=2000, st=new WeakMap();
+  const SEL=['#llAiDown','#llAi .llai-sdn'];
+  const area=b=>b.id==='llAiDown'?document.getElementById('llAiLog'):b.closest('.llai-set');
+  const wake=b=>{const s=st.get(b);if(!s)return;s.t=Date.now();b.classList.remove('llai-fade');};
+  document.addEventListener('scroll',e=>{const t=e.target;if(!t||!t.nodeType)return;
+    SEL.forEach(q=>{const b=document.querySelector(q);if(!b)return;const a=area(b);if(a&&(t===a||a.contains(t)))wake(b);});},true);
+  document.addEventListener('pointerdown',e=>{const t=e.target;if(!t||!t.closest)return;
+    SEL.forEach(q=>{const b=document.querySelector(q);if(!b)return;const a=area(b);if(a&&a.contains(t))wake(b);});},true);   // touch anywhere in the chat / settings area shows it again
+  setInterval(()=>{const now=Date.now();
+    SEL.forEach(q=>{const b=document.querySelector(q);if(!b)return;
+      let s=st.get(b);if(!s){s={vis:false,t:now};st.set(b,s);}
+      const vis=getComputedStyle(b).display!=='none';
+      if(vis&&!s.vis){s.t=now;b.classList.remove('llai-fade');}      // just appeared
+      s.vis=vis;if(!vis)return;
+      if(b.matches(':hover')||b===document.activeElement){s.t=now;b.classList.remove('llai-fade');return;}
+      if(now-s.t>=FADE)b.classList.add('llai-fade');});},250);
 })();
 
 </script>
