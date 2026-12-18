@@ -14208,6 +14208,7 @@ const TOOLS = {
     if (!t.length) return `No tasks planned for ${a.label} (${a.date}).`;
     return `📅 ${a.label} (${a.date}): ${t.length} task(s)\n` + t.map(x => `${x.done ? '✅' : '⬜'} ${x.time ? x.time + ' ' : ''}${x.title}${x.priority === 'high' ? ' 🔥' : ''}`).join('\n'); } },
   undo: { run: undo },
+  explain_tab: { run: a => { const ek = TAB_ENT[a.tab]; if (ek && ENT[ek]) return entGuide(ek, 'what is this tab for how to use'); const m = APPMAP[a.tab]; return m && m.w ? '📌 ' + a.tab + ': ' + m.w : 'I have no guide for that tab yet.'; } },
   add_task: { w: 1, say: a => `Add task "${a.title}" for ${a.date}${a.time ? ' at ' + a.time : ''}, ${a.priority} priority`, run: a => {
     write('tasks', () => DB.push('tasks', { id: DB.id(), done: false, createdAt: new Date().toISOString(), title: a.title, desc: '', type: 'personal', priority: a.priority, date: a.date, time: a.time, repeat: 'none', customDays: '', period: a.time ? periodNow(+a.time.slice(0, 2)) : '' }));
     return 'Task added: ' + a.title; } },
@@ -14392,6 +14393,10 @@ function parseRules(raw) {
   if ((m = t.match(/^(?:dear diary|diary|(?:write|add|note|put)\s+(?:in|to|into)\s+(?:my\s+)?diary)\s*[:,]?\s+(.+)$/i))) return cmd('add_diary', { text: m[1] });
   if ((m = t.match(/^(?:add|create|new)\s+(?:a\s+)?habit\s*(?:to|:)?\s+(.+)$/i))) return cmd('add_habit', { title: m[1] });
   if ((m = t.match(/^(?:complete|mark|tick|finish|done)\s+(?:the\s+)?habit\s+(.+?)(?:\s+(?:as\s+)?done)?$/i)) || (m = t.match(/^(?:complete|mark|tick|finish)\s+(.+?)\s+habit(?:\s+(?:as\s+)?done)?$/i))) return cmd('habit_done', { query: m[1] });
+  // explain a tab: "what is the habits tab for", "explain the money page"
+  if ((m = l.match(/^(?:what(?:'s| is| does)|explain|tell me about|guide me (?:on|to|through))\s+(?:the\s+|my\s+)?(.+?)\s+(?:tab|page)(?:\s+(?:is\s+)?(?:for|do|does|about))?\s*\??$/)) && tabOf(m[1])) return cmd('explain_tab', { tab: tabOf(m[1]) });
+  // "change task X to high priority" sets the priority (it used to rename the task)
+  if ((m = t.match(/^(?:change|set|make|mark|update)\s+(?:the\s+)?task\s+(.+?)\s+(?:to|as)\s+(high|medium|low)(?:\s+priority)?$/i)) || (m = t.match(/^(?:make|set)\s+(?:the\s+)?task\s+(.+?)\s+(high|medium|low)\s+priority$/i))) return cmd('edit_task', { query: m[1], change: { priority: m[2].toLowerCase() }, label: 'priority ' + m[2].toLowerCase() });
   // goals: edit before add
   if ((m = t.match(/^(?:delete|remove)\s+(?:the\s+|my\s+)?(goal|task|habit)\s+(.+)$/i))) return cmd('delete_' + m[1].toLowerCase(), { query: m[2] });
   if ((m = t.match(/^(?:rename|change)\s+(goal|task)\s+(.+?)\s+to\s+(.+)$/i)) && (m[1].toLowerCase() === 'task' || !/^\d{1,3}\s*(%|percent)?$/.test(m[3]) && !/\s(deadline|priority|progress|why)$/i.test(m[2])))
