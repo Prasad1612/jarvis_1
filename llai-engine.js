@@ -269,6 +269,30 @@ function fitRaw(messages, ctxTokens, reserve) {
   return [...sys, ...rest];
 }
 
+
+/* Think mode for models WITHOUT a trained thinking mode (Granite 4.0 H, LFM2.5): asking a 350M model to juggle tags in one go makes it echo the tags or write numbered lists.
+   Two small steps work far better: 1) a short private plan (shown in the 🧠 bubble), 2) the real answer written with that plan as a hint. */
+const PLAN_INSTR = '\n\n(Before replying, write 1 to 3 short sentences of private planning: what the user wants and how to answer well. Do NOT write the reply itself. No tags, no lists.)';
+const tidyPlan = t => { let s = stripSpecial(t).replace(/<\/?(?:thinking|think|answer|reasoning)>/gi, '').trim(); const L = labelSplit(s); if (L) s = L.thought; return cleanReason(s).replace(/^\s*(?:\d+[.)]|[-*•])\s*/gm, '').replace(/\n{2,}/g, '\n').trim().slice(0, 700); };
+async function thinkTwoStep(w, m, msgs, o, E, P) {
+  const last = msgs[msgs.length - 1], base = msgs.slice(0, -1);
+  const stream = async (req, cb) => { let acc = ''; for await (const ch of await w.createChatCompletion({ ...req, stream: true, ...(m.nocache ? { cache_prompt: false } : {}) })) {
+      if (o.signal && o.signal.aborted) break; const t = ch && ch.choices && ch.choices[0] && ch.choices[0].delta && ch.choices[0].delta.content; if (t) { acc += t; cb && cb(acc); } } return acc; };
+  let plan = '';
+  try { plan = tidyPlan(await stream({ messages: [...base, { role: last.role, content: String(last.content) + PLAN_INSTR }], max_tokens: 110, temperature: 0.3, top_k: 40, top_p: 0.9, repeat_penalty: 1.15 },
+        acc => { const p = tidyPlan(acc); S.thought = p; if (p && o.onThought) o.onThought(p, true); })); }
+  catch (e) { if (!(o.signal && o.signal.aborted)) throw e; }
+  S.thought = plan; if (plan && o.onThought) o.onThought(plan, false);
+  if (o.signal && o.signal.aborted) return '';
+  const hint = plan ? '\n\n(Private notes to help you: ' + plan.replace(/\n/g, ' ') + ' Now reply to the user directly and naturally. Do not mention these notes.)' : '';
+  let out = '';
+  const clean = t => stripSpecial(t).replace(/<\/?(?:thinking|think|answer)>/gi, '').trim();
+  try { out = await stream({ messages: [...base, { role: last.role, content: String(last.content) + hint }], max_tokens: o.maxTokens || 256, temperature: E.temp, top_k: E.k, top_p: E.p, ...(E.rp > 1 ? { repeat_penalty: E.rp } : {}) },
+        acc => { o.onToken && o.onToken(clean(acc)); }); }
+  catch (e) { if (!(o.signal && o.signal.aborted)) throw e; }
+  return clean(out) || plan;
+}
+
 /* ───────────── engine adapters: each returns { ctx, gen(msgs, {onToken,maxTokens}), close() } ───────────── */
 const ADAPT = {
   async mediapipe(src, m, opt) {
@@ -338,8 +362,8 @@ const ADAPT = {
         const think = !!(o.think && m.think && !o.json && !tools), native = think && m.think === 'native', open = think && fam === 'qwen35', tc = [];
         const raw = () => (reason ? '<thinking>' + reason + '</thinking>' : '') + part;                       // reasoning_content (if the server split it) is folded back into tags
         const clean = t => shape(t, { ...o, _open: open && !reason }, think, false);
-        if (think && !native) { msgs = msgs.slice(); const l = msgs[msgs.length - 1]; msgs[msgs.length - 1] = { role: l.role, content: l.content + THINK_INSTR }; }
         const E = effective(m.id, think), plain = !tools && !o.json;       // chat uses the model's official values (or your Settings); the JSON planner and tool calls keep a low, tight temperature
+        if (think && !native) return shape(await thinkTwoStep(w, m, msgs, o, effective(m.id, false), P), o, false, true);      // Granite / LFM2.5: plan first, then answer
         const temp = plain ? E.temp : tools ? Math.min(o.temp == null ? 0.2 : o.temp, 0.3) : (o.temp == null ? Math.min(E.temp, 0.4) : o.temp);
         const req = { messages: msgs, max_tokens: (o.maxTokens || 256) + (think ? P.extraThink : 0), stream: true, temperature: temp, top_k: E.k, top_p: E.p,
           chat_template_kwargs: { enable_thinking: native },           // the model's OWN template decides how thinking is switched (Qwen3 / Qwen3.5)
