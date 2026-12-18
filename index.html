@@ -1619,6 +1619,22 @@ body.light-theme .dy-desk{background:radial-gradient(ellipse at 50% 0%,#d9bd93 0
 .llai-smart{display:flex;gap:6px;align-items:center;padding:0 12px 4px;font-size:12px;color:var(--text2);cursor:pointer}#llAiMic.rec{background:var(--red)}
 .llai-b{background:none;border:1px solid var(--red);color:var(--red);border-radius:6px;padding:5px 8px;cursor:pointer;font-size:11px}
 .llai-b.ok{border-color:var(--accent);color:var(--accent)}
+.llai-samp{margin:12px 0;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg2)}
+.llai-samp .sp-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;font-size:13px;color:var(--text)}
+.llai-samp .sp-h span{color:var(--text2);font-size:12px}
+.llai-samp .sp-off{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0 10px}
+.llai-samp .sp-off span{background:var(--bg3);border:1px solid var(--border);border-radius:999px;padding:2px 9px;font-size:11px;line-height:1.5;white-space:nowrap}
+.llai-samp .sp-off span:first-child{border-color:var(--accent);color:var(--accent)}
+.llai-samp .sp-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.llai-samp .sp-grid label{display:flex;flex-direction:column;gap:3px;margin:0;font-size:12px;color:var(--text)}
+.llai-samp .sp-grid label small{font-size:10px;color:var(--text2);margin-top:-2px}
+.llai-samp input[type=number]{width:100%;box-sizing:border-box;margin:2px 0 0;padding:8px 10px;font-size:15px;background:var(--bg3);border:1px solid var(--border);border-radius:8px;color:var(--text);-moz-appearance:textfield}
+.llai-samp input[type=number]::placeholder{color:var(--text2);opacity:.6}
+.llai-samp input[type=number]:focus{outline:none;border-color:var(--accent)}
+.llai-samp .sp-btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.llai-samp .sp-btns .llai-b{width:100%;box-sizing:border-box;padding:9px 6px;font-size:12px}
+.llai-samp .sp-note{margin-top:10px;font-size:11px;line-height:1.45;color:var(--text2)}
+@media(max-width:340px){.llai-samp .sp-grid,.llai-samp .sp-btns{grid-template-columns:1fr}}
 .llai-tag{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.3px;padding:1px 7px;border-radius:999px;margin-bottom:5px}
 .llai-tag.rule{background:rgba(59,130,246,.18);color:#7db4ff}.llai-tag.ai{background:rgba(168,85,247,.22);color:#d0a8ff}.llai-tag.sys{background:var(--bg4);color:var(--text2)}
 .llai-btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.llai-btns i{font-size:11px;color:var(--text2)}
@@ -17183,15 +17199,17 @@ function ui() {
    <label>Gemini model name <input type="text" id="llAiGModel" placeholder="gemini-3.8-flash"></label>
    <label>Gemini thinking effort (used when 🧠 Think is on) <select id="llAiGThink"><option value="low">Low (fast)</option><option value="medium">Medium</option><option value="high">High (slow, deepest)</option><option value="dynamic">Auto (model decides)</option></select></label>
    <label><input type="checkbox" id="llAiShowThink"> Show the thinking in chat (Qwen3, LFM2.5, Granite, Gemma 4 E2B, Gemini): a collapsible 🧠 bubble above the answer</label>
-   <div class="llai-samp"><b>🎛️ Sampling</b> for <b id="llAiSampFor">this model</b>
-    <small id="llAiSampOff"></small>
-    <label>Temperature (0 to 2) <input id="llAiTemp" type="number" inputmode="decimal" step="0.05" min="0" max="2"></label>
-    <label>Top-K (0 = off, max 200) <input id="llAiTopK" type="number" inputmode="numeric" step="1" min="0" max="200"></label>
-    <label>Top-P (0.05 to 1, 1 = off) <input id="llAiTopP" type="number" inputmode="decimal" step="0.05" min="0.05" max="1"></label>
-    <label>Repeat penalty (1 = off, max 2) <input id="llAiRep" type="number" inputmode="decimal" step="0.05" min="1" max="2"></label>
-    <small>Blank = the model's official value (shown in grey). Changes are saved per model and apply to the next answer; the WebGPU .task model applies them when it reloads.</small>
-    <button id="llAiSampReset" class="llai-b" type="button">Reset this model to official</button>
-    <button id="llAiSampResetAll" class="llai-b" type="button">Reset all models</button></div>
+   <div class="llai-samp">
+    <div class="sp-h"><b>🎛️ Sampling</b><span>for</span><b id="llAiSampFor">this model</b></div>
+    <div class="sp-off" id="llAiSampOff"></div>
+    <div class="sp-grid">
+     <label>Temperature<small>0 to 2</small><input id="llAiTemp" type="number" inputmode="decimal" step="0.05" min="0" max="2"></label>
+     <label>Top-K<small>0 = off · max 200</small><input id="llAiTopK" type="number" inputmode="numeric" step="1" min="0" max="200"></label>
+     <label>Top-P<small>0.05 to 1 · 1 = off</small><input id="llAiTopP" type="number" inputmode="decimal" step="0.05" min="0.05" max="1"></label>
+     <label>Repeat penalty<small>1 = off · max 2</small><input id="llAiRep" type="number" inputmode="decimal" step="0.05" min="1" max="2"></label>
+    </div>
+    <div class="sp-btns"><button id="llAiSampReset" class="llai-b" type="button">Reset this model</button><button id="llAiSampResetAll" class="llai-b" type="button">Reset all models</button></div>
+    <div class="sp-note">Blank = the model's official value (shown in grey). Saved per model, applied to the next answer. The WebGPU .task model applies changes when it reloads.</div></div>
    <label>Output format <select id="llAiFmt"><option value="auto">Auto (lines for Gemma 3 270M, JSON for LFM2.5 / Qwen3 GGUF, Gemma 4 E2B / Gemini)</option><option value="lines">Lines (best for small models)</option><option value="json">JSON (larger models)</option></select></label>
    <label>Phone server URL (OlliteRT: http://127.0.0.1:8000 · llama.cpp: http://127.0.0.1:8080) <input type="text" id="llAiSrv" placeholder="http://127.0.0.1:8080"></label>
    <label>Custom model URL (optional) <input type="text" id="llAiUrl" placeholder="leave empty to use the default"></label>
@@ -17217,7 +17235,8 @@ function ui() {
     const f = v => v == null ? '' : String(+(+v).toFixed(2));
     const paintSamp = force => { const S = S_(); if (!S || !$('llAiTemp')) return; const id = sid(), M = LLAI.MODELS[id] || {}, o = S.official(id, false), t = S.official(id, true), u = S.get(id);
       $('llAiSampFor').textContent = M.label || id;
-      $('llAiSampOff').textContent = 'Official: temp ' + f(o.temp) + ' · top-k ' + o.k + ' · top-p ' + f(o.p) + ' · repeat ' + f(o.rp) + (t.temp !== o.temp || t.p !== o.p ? '  (thinking: temp ' + f(t.temp) + ' · top-p ' + f(t.p) + ')' : '');
+      const chip = (n, v) => '<span>' + n + ' ' + v + '</span>';
+      $('llAiSampOff').innerHTML = '<span>Official</span>' + chip('temp', f(o.temp)) + chip('top-k', o.k) + chip('top-p', f(o.p)) + chip('repeat', f(o.rp)) + (t.temp !== o.temp || t.p !== o.p ? chip('thinking: temp', f(t.temp)) + chip('top-p', f(t.p)) : '');
       IDS.forEach(([el, k]) => { const e = $(el); if (!force && document.activeElement === e) return; e.value = u[k] == null ? '' : f(u[k]); e.placeholder = f(o[k]); }); };
     const save = () => { const S = S_(); if (!S) return; const v = {}; IDS.forEach(([el, k]) => { v[k] = $(el).value.trim(); }); S.set(sid(), v); paintSamp(true); };
     IDS.forEach(([el]) => { $(el).onchange = save; });
