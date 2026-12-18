@@ -281,6 +281,54 @@ Notes: picture and audio input are not available in this mode; chat, thinking an
 - **Agent memory and chats:** the last 3 chats and agent memory can be exported / imported (merged) and are synced with your data.
 - **Health button:** quick check of engine, tools and data access.
 
+### 🧪 AI examples: Rules vs AI only vs multi-agent
+
+Tap the mode button beside 🎤 to switch. Model must be loaded for 🤖 and 🔀.
+
+**⚙️ Rules (instant, no model)**
+
+| Type this | Result |
+|---|---|
+| `add task call mom tomorrow at 6 pm` | Task added (asks first) |
+| `spent 250 on lunch` | Expense added |
+| `/gemma how am I doing overall?` | Forces one answer from the model even in Rules mode |
+
+**🤖 AI only (every message goes to the model; slash commands and Yes/No buttons still work)**
+
+| Type this | Result |
+|---|---|
+| `how am I doing overall?` | Answer from your tasks, habits, goals and money |
+| `what should I focus on today?` | Short plan from today's tasks and overdue items |
+| `/deep how is my win rate and where do I lose money?` | Long structured analysis of the Trade Journal |
+| `/quick summarize my week` | One or two sentences |
+| `/think on` then `why did my last 3 trades fail?` | Shows a 🧠 thinking box before the answer |
+| `i spent 500 on petrol` | Rewritten to `spent 500 on petrol`, shown as "🧭 Understood as", saved only after you tap Yes |
+| `create 10 intraday trading checklist` | Model drafts the items, you confirm |
+| `mentor review my trading` | Win rate, reward:risk, missing stop-loss or review, losing streaks (education only) |
+
+**🔀 Mixed (default):** `add task gym 6 am` is answered by a rule; `how can I stay consistent?` goes to the model.
+
+**Just talk (plain chat):** turn on *Just talk* in the assistant. Only you and the model talk: no agents, rules, tools or skills. Example: `explain risk:reward like I am 10`. Turn it off to get the agent back.
+
+**🧩 Multi-agent (master + sub agents)**
+
+1. Type `/agents` to open and manage agents (create, save, switch on or off).
+2. Create a sub agent, for example a *Risk checker* ("check stop-loss, position size and plan breaks") and a *Habit coach* ("look at streaks and missed days").
+3. Ask a question that needs both:
+   `Review my trading and my habits this week and tell me one thing to fix`
+4. Each sub agent answers from your data; the **master agent combines** them into one final answer.
+5. Type `/agent show` to see the agents talking (tasks, data used, answers) or hide it again. When hidden you only see the final answer.
+
+**Skills and MCP with the agent**
+
+| Type this | Result |
+|---|---|
+| `/skills on` / `/skills` | Turn skills on and see which ones were applied to an answer |
+| `/mcp` | Open MCP tools; switch on the ones the AI may call |
+| `what is India VIX now?` (NSE MCP on) | Agent calls the NSE tool through your Apps Script relay and answers from the result |
+
+The model never changes your data by itself: it shows the change and asks first, and `undo` reverses it.
+
 ### Modes (tap the button beside 🎤 to cycle)
 
 | Icon | Mode | Behaviour |
