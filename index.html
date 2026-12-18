@@ -14098,8 +14098,37 @@ const pick = (arr, q, key) => { const w = String(q).toLowerCase().split(/\s+/).f
   arr.forEach(x => { const t = String(x[key] || '').toLowerCase(); const s = t === String(q).toLowerCase() ? 2 : w.filter(a => t.includes(a)).length / (w.length || 1); if (s > bs) { bs = s; best = x; } });
   return bs >= 0.6 ? best : null; };
 let undoState = null;
-const write = (key, fn) => { if (!c2Allow('save to ' + key)) throw new Error('🛡 Blocked: nothing is saved without your approval. Tap ✅ on the approval card (or type yes).'); const k = key.startsWith('lifeos') ? key : 'lifeos2_' + key, before = localStorage.getItem(k); fn(); undoState = { k, before, after: localStorage.getItem(k) }; refresh(); };
+const write = (key, fn) => { if (!c2Allow('save to ' + key)) throw new Error('🛡 Blocked: nothing is saved without your approval. Tap ✅ on the approval card (or type yes).'); const k = key.startsWith('lifeos') ? key : 'lifeos2_' + key, before = localStorage.getItem(k); fn(); undoState = { k, before, after: localStorage.getItem(k) }; try { undoPush(undoState); } catch (e) {} refresh(); };
+/* ---- multi-step undo that survives a reload: stores only the changed items (by id), last 20 changes ---- */
+const UNDO_K = 'll_ai_undo', UNDO_MAX = 20;
+const undoLoad = () => { try { const a = JSON.parse(localStorage.getItem(UNDO_K) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
+const undoSave = a => { try { localStorage.setItem(UNDO_K, JSON.stringify(a.slice(-UNDO_MAX))); } catch (e) { try { localStorage.setItem(UNDO_K, JSON.stringify(a.slice(-3))); } catch (e2) {} } };
+function undoPush(u) {
+  const e = { k: u.k, at: Date.now(), name: String(u.k).replace(/^lifeos2?_/, '') }; let b, a;
+  try { b = u.before == null ? [] : JSON.parse(u.before); a = u.after == null ? [] : JSON.parse(u.after); } catch (x) { b = a = null; }
+  const ok = Array.isArray(b) && Array.isArray(a) && b.concat(a).every(x => x && typeof x === 'object' && x.id != null);
+  if (ok) { const bm = new Map(b.map((x, i) => [String(x.id), [x, i]])), am = new Map(a.map(x => [String(x.id), x])); e.ch = [];
+    bm.forEach(([x, i], id) => { const n = am.get(id); if (!n || JSON.stringify(n) !== JSON.stringify(x)) e.ch.push({ id, b: x, a: n || null, i }); });
+    a.forEach(x => { if (!bm.has(String(x.id))) e.ch.push({ id: String(x.id), b: null, a: x }); }); e.arr = 1; e.nb = u.before == null; }
+  else if ((u.before || '').length + (u.after || '').length < 300000) { e.full = { before: u.before, after: u.after }; }
+  else return;
+  const st = undoLoad(); st.push(e); undoSave(st);
+}
+function undoStack() { return undoLoad(); }
 function undo() {
+  const st = undoLoad(), e = st.pop();
+  if (e) {
+    const cur = localStorage.getItem(e.k); let msg;
+    if (e.full) { if (cur !== e.full.after) { undoSave(st); return 'That data has changed since, so I did not undo it (' + e.name + ').'; } e.full.before === null ? localStorage.removeItem(e.k) : localStorage.setItem(e.k, e.full.before); }
+    else { let arr; try { arr = cur == null ? [] : JSON.parse(cur); } catch (x) { arr = null; } if (!Array.isArray(arr)) { undoSave(st); return 'That data cannot be read now, so I did not undo it.'; }
+      let done = 0, skip = 0;
+      e.ch.forEach(c => { const i = arr.findIndex(x => String(x.id) === c.id), now = i < 0 ? null : arr[i];
+        if (JSON.stringify(now) !== JSON.stringify(c.a)) { skip++; return; }          // changed by you since: never overwrite
+        if (c.b === null) arr.splice(i, 1); else if (i >= 0) arr[i] = c.b; else arr.splice(Math.min(c.i == null ? arr.length : c.i, arr.length), 0, c.b); done++; });
+      if (!done && skip) { undoSave(st); return 'Those items changed since, so I did not undo them.'; }
+      localStorage.setItem(e.k, JSON.stringify(arr)); msg = skip ? ' (' + skip + ' item(s) skipped because you changed them since)' : ''; }
+    undoSave(st); undoState = null; refresh(); return 'Undone: ' + e.name + (msg || '') + '.' + (st.length ? ' ' + st.length + ' earlier change(s) can still be undone (say "undo" again).' : '');
+  }
   const u = undoState; if (!u) return 'Nothing to undo.';
   if (localStorage.getItem(u.k) !== u.after) { undoState = null; return 'That data has changed since, so I did not undo it.'; }
   u.before === null ? localStorage.removeItem(u.k) : localStorage.setItem(u.k, u.before); undoState = null; refresh(); return 'Undone.';
@@ -18474,6 +18503,143 @@ try { MCP.tools.atlas = { g: 'read', app: true, ic: '🗺', d: 'Read how a tab w
   run: async a => { const t = String(a && (a.tab || a.name) || '').toLowerCase(); return c2Atlas(SPEC[t] ? t : (tabOf(t) || activeTab()), true); } }; } catch (e) { console.warn('atlas tool', e); }
 try { SLASH.push({ n: 'brain', a: ['control', 'modes'], d: '🧠 control centre: operating mode, role, depth, approvals' }); } catch (e) {}
 c2TempClean();
+
+/* ===== v7 additive block (inside the AI closure) ===== */
+/* v7 (additive, nothing removed): 🔁 regenerate (same / Quick / Normal / Deep) under every answer · /search chats · /continue an old chat as real context
+   · /export + /import (chats, memory, skills, MCP, pins in ONE file) · /pin facts the AI always sees · /help lists the new commands */
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const J = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? d : v; } catch (e) { return d; } };
+  const W = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); try { if (typeof X !== 'undefined') X.soon(); } catch (e) {} return true; } catch (e) { return false; } };
+  const PIN_K = 'll_ai_pins';
+  const pins = () => { const a = J(PIN_K, []); return Array.isArray(a) ? a.filter(x => x && x.t) : []; };
+  const tell = (t, src) => { try { return say(t, src || 'sys'); } catch (e) { return null; } };
+  const toast = (t, k) => { try { showToast(t, k || 'info'); } catch (e) {} };
+  const red = t => { try { return redact(t); } catch (e) { return String(t == null ? '' : t); } };
+  const mk = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+  const E = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const T = x => { try { return fmtT(x); } catch (e) { return ''; } };
+
+  /* ---- send a message through the normal send button (so every rule, mode and safety step still runs) ---- */
+  function sendText(t) {
+    const i = $('llAiTxt'), go = $('llAiGo'); if (!i || !go) return false;
+    if (go.classList.contains('stop')) { toast('The AI is still answering. Press Stop first.', 'info'); return false; }
+    i.value = t; i.dispatchEvent(new Event('input', { bubbles: true })); go.click(); return true;
+  }
+
+  /* ---- 1) regenerate buttons inside each answer's 👍/👎 row ---- */
+  function questionFor(ans) {
+    let n = ans.previousElementSibling;
+    while (n) { if (n.classList && n.classList.contains('llai-m') && n.classList.contains('me')) return String((n.body || n).innerText || '').replace(/^🕒.*$/m, '').trim(); n = n.previousElementSibling; }
+    return '';
+  }
+  function addRegen(row) {
+    if (row.dataset.rg) return; row.dataset.rg = '1';
+    const ans = row.closest('.llai-m'); if (!ans) return;
+    [['🔁', '', 'Regenerate: ask the same question again'], ['⚡', 'quick', 'Retry in Quick mode (short, fast)'], ['⚖️', 'normal', 'Retry in Normal mode'], ['🔬', 'deep', 'Retry in Deep mode (detailed)']].forEach(([l, m, tip]) => {
+      const b = mk('button', '', l); b.type = 'button'; b.title = tip;
+      b.onclick = e => { e.stopPropagation(); const q = questionFor(ans); if (!q) return toast('Cannot find the question for this answer.', 'info'); if (/^\//.test(q) && !m) { sendText(q); return; } sendText((m ? '/' + m + ' ' : '') + q.replace(/^\/(quick|normal|deep|q|n|d)\s+/i, '')); };
+      row.appendChild(b);
+    });
+  }
+  function scan() { const log = $('llAiLog'); if (log) log.querySelectorAll('.llai-fb:not([data-rg])').forEach(addRegen); }
+
+  /* ---- 2) all chats: open one + the saved ones ---- */
+  const allChats = () => { try { snapLog(); } catch (e) {} const out = []; try { if (hasMe(cur)) out.push({ ...cur, cur: 1 }); } catch (e) {} return out.concat(J('ll_ai_conv', [])); };
+  const title = c => { const f = (c.msgs || []).find(m => m.w === 'me'); return String(c.title || (f && f.t) || '(no title)').replace(/\s+/g, ' ').slice(0, 60); };
+
+  function doSearch(q) {
+    q = String(q || '').trim().toLowerCase(); if (!q) return tell('Use /search word. It looks through your open chat and the saved conversations on this device.');
+    const hits = []; allChats().forEach(c => (c.msgs || []).forEach(m => { if (m.w !== 'agent' && String(m.t).toLowerCase().includes(q)) hits.push({ c, m }); }));
+    if (!hits.length) return tell('Nothing found for "' + q + '".');
+    const d = bubble('', 'ai', 'sys'); d.classList.add('llai-plan'); const root = mk('div', 'llai-sk'); d.body.appendChild(root);
+    root.appendChild(mk('div', '', '<b>🔎 ' + hits.length + ' match(es) for "' + E(q) + '"</b>'));
+    hits.slice(0, 15).forEach(h => { const i = h.m.t.toLowerCase().indexOf(q), s = h.m.t.slice(Math.max(0, i - 50), i + 110).replace(/\s+/g, ' ');
+      root.appendChild(mk('div', 'row', '<b>' + (h.m.w === 'me' ? '🙂 You' : '🤖 AI') + ' · ' + E(T(h.m.at)) + '</b><small>' + E(s) + '</small><small>in: ' + E(title(h.c)) + '</small>')); });
+    if (hits.length > 15) root.appendChild(mk('div', '', '<small>…and ' + (hits.length - 15) + ' more. Use a longer word to narrow it down.</small>'));
+    $('llAiLog').scrollTop = 1e9;
+  }
+
+  /* ---- 3) continue an old chat: its messages go back into the model's context (and are shown) ---- */
+  function continueChat(c) {
+    const pairs = []; let u = null;
+    (c.msgs || []).forEach(m => { if (m.w === 'me') u = m.t; else if (m.w === 'ai' && u != null) { pairs.push({ role: 'user', content: u }, { role: 'assistant', content: m.t }); u = null; } });
+    if (!pairs.length) return tell('That conversation has no finished question and answer to continue.');
+    const keep = pairs.slice(-12); try { chatHist = keep.slice(); } catch (e) {}
+    const d = bubble('', 'ai', 'sys'); d.body.style.whiteSpace = 'pre-wrap'; d.body.textContent = '▶ Continuing "' + title(c) + '" (' + (keep.length / 2) + ' earlier exchange(s) are in the AI\'s memory for this chat). Last question: ' + keep[keep.length - 2].content.slice(0, 160);
+    try { updCtx(); } catch (e) {} $('llAiLog').scrollTop = 1e9;
+  }
+  function pickChat(arg) {
+    const list = allChats().filter(c => (c.msgs || []).some(m => m.w === 'ai'));
+    if (!list.length) return tell('No saved conversation to continue yet. Conversations are saved when you tap 🗑 Clear or reload.');
+    const n = parseInt(arg, 10); if (n >= 1 && n <= list.length) return continueChat(list[n - 1]);
+    const d = bubble('', 'ai', 'sys'); d.classList.add('llai-plan'); const root = mk('div', 'llai-sk'); d.body.appendChild(root);
+    root.appendChild(mk('div', '', '<b>▶ Continue a conversation</b> <small>tap one: it goes back into the AI\'s context</small>'));
+    list.forEach((c, i) => { const r = mk('div', 'row', '<b>' + (c.cur ? '● Open now · ' : '') + E(title(c)) + '</b><small>' + E(T(c.start)) + ' · ' + c.msgs.filter(m => m.w === 'me').length + ' questions</small>'), bt = mk('div', 'bt'), b = mk('button', '', '▶ Continue'); b.type = 'button'; b.onclick = () => continueChat(c); bt.appendChild(b); r.appendChild(bt); root.appendChild(r); });
+    $('llAiLog').scrollTop = 1e9;
+  }
+
+  /* ---- 4) one-file export / import ---- */
+  function exportAll(withChats) {
+    const pack = { _llai: 7, at: new Date().toISOString(), memory: J('ll_ai_mem', []), skills: J('ll_ai_skills', []), mcp: J('ll_mcp_srv', []).map(s => { const o = { ...s }; ['token', 'key', 'auth', 'authorization', 'headers'].forEach(k => delete o[k]); return o; }), pins: pins() };
+    if (withChats) pack.chats = allChats().map(c => ({ ...c, msgs: (c.msgs || []).map(m => ({ ...m, t: red(m.t) })) }));
+    const ok = saveFile('life-ledger-ai-backup-' + stamp() + '.json', JSON.stringify(pack, null, 1));
+    tell((ok ? '⬇️ Saved ' : 'Download blocked. ') + 'AI backup: ' + pack.memory.length + ' memory, ' + pack.skills.length + ' skills, ' + pack.mcp.length + ' MCP server(s) (secrets removed), ' + pack.pins.length + ' pin(s)' + (withChats ? ', ' + pack.chats.length + ' chat(s)' : '. Chats are left out for privacy: use /export chats to include them.'));
+  }
+  const merge = (key, inc, same) => { const cur = J(key, []), a = Array.isArray(cur) ? cur : []; let n = 0; (Array.isArray(inc) ? inc : []).forEach(x => { if (!a.some(y => same(x, y))) { a.push(x); n++; } }); W(key, a); return n; };
+  function importAll() {
+    const f = mk('input'); f.type = 'file'; f.accept = '.json,application/json';
+    f.onchange = async () => { try {
+      const p = JSON.parse(await f.files[0].text()); if (!p || !p._llai) return tell('This is not a Life Ledger AI backup file.');
+      const j = x => JSON.stringify(x), n = {};
+      n.memory = merge('ll_ai_mem', p.memory, (x, y) => x.q === y.q && x.type === y.type && x.ex === y.ex);
+      n.skills = merge('ll_ai_skills', p.skills, (x, y) => j(x) === j(y));
+      n.mcp = merge('ll_mcp_srv', p.mcp, (x, y) => (x.url || x.name) === (y.url || y.name));
+      n.pins = merge(PIN_K, p.pins, (x, y) => x.t === y.t);
+      n.chats = merge('ll_ai_conv', (p.chats || []).filter(c => !c.cur).map(c => { const o = { ...c }; delete o.cur; return o; }), (x, y) => x.id === y.id);
+      try { const c = J('ll_ai_conv', []); c.sort((a, b) => String(b.start).localeCompare(String(a.start))); W('ll_ai_conv', c.slice(0, 20)); } catch (e) {}
+      tell('⬆️ Imported (new items only, nothing overwritten): ' + n.memory + ' memory, ' + n.skills + ' skills, ' + n.mcp + ' MCP, ' + n.pins + ' pins, ' + n.chats + ' chats. Reload the page to see skills and MCP lists.');
+    } catch (e) { tell('Could not read that file: ' + e.message); } };
+    f.click();
+  }
+
+  /* ---- 5) pinned facts: always sent to the model, even if memory is off ---- */
+  function pinCmd(r) {
+    const lw = r.toLowerCase(), a = pins();
+    if (/^(list|show)?$/.test(lw)) { if (!a.length) return tell('No pinned facts. Use /pin your fact, for example: /pin My risk per trade is 1% of capital.');
+      const d = bubble('', 'ai', 'sys'); d.classList.add('llai-plan'); const root = mk('div', 'llai-sk'); d.body.appendChild(root); root.appendChild(mk('div', '', '<b>📌 Pinned facts</b> <small>the AI always sees these</small>'));
+      a.forEach(p => { const row = mk('div', 'row', '<b>' + E(p.t) + '</b><small>' + E(T(p.at)) + '</small>'), bt = mk('div', 'bt'), b = mk('button', '', '🗑'); b.type = 'button'; b.onclick = () => { W(PIN_K, pins().filter(x => x.at !== p.at)); row.remove(); }; bt.appendChild(b); row.appendChild(bt); root.appendChild(row); }); return; }
+    if (lw === 'clear') { W(PIN_K, []); return tell('📌 All pinned facts removed.'); }
+    const un = r.match(/^(?:remove|del|delete|unpin)\s+(\d+)$/i); if (un) { const i = +un[1] - 1; if (!a[i]) return tell('No pin number ' + un[1] + '.'); a.splice(i, 1); W(PIN_K, a); return tell('📌 Removed.'); }
+    if (a.length >= 8) return tell('Max 8 pinned facts (small models need short context). Remove one with /pin remove 1.');
+    a.push({ t: red(r).slice(0, 240), at: Date.now() }); W(PIN_K, a); tell('📌 Pinned. The AI will always see: ' + red(r).slice(0, 240));
+  }
+  try { const old = memBlock; if (typeof old === 'function') memBlock = function () { let s = ''; try { s = old.apply(this, arguments) || ''; } catch (e) {} const a = pins().slice(0, 8); return (a.length ? '\nPINNED FACTS (always true, trust them):\n' + a.map(p => '• ' + p.t).join('\n') : '') + s; }; } catch (e) {}
+
+  /* ---- 6) command hook + /help entries (the original dispatcher is kept; ours runs first only for the new words) ---- */
+  const NEW = [
+    { n: 'search', a: ['find'], d: '🔎 search your chats: /search word' }, { n: 'continue', a: ['resume'], d: '▶ continue an old chat (adds it to the AI context)' },
+    { n: 'export', a: [], d: '⬇️ one-file backup: memory, skills, MCP, pins (+ /export chats)' }, { n: 'import', a: [], d: '⬆️ restore that backup file (adds only new items)' },
+    { n: 'pin', a: ['pins'], d: '📌 facts the AI always sees: /pin text · /pin list · /pin clear' }, { n: 'retry', a: ['regen'], d: '🔁 ask the last question again: /retry [quick|normal|deep]' }];
+  try { NEW.forEach(c => { if (!SLASH.some(x => x.n === c.n)) SLASH.push(c); }); } catch (e) {}
+  try { const old = extraSlash; if (typeof old === 'function') extraSlash = function (text) {
+    const m = String(text).match(/^\/(search|find|continue|resume|export|import|pin|pins|retry|regen)\b\s*([\s\S]*)$/i);
+    if (m) { const c = m[1].toLowerCase(), r = m[2].trim();
+      if (c === 'search' || c === 'find') return doSearch(r) || true;
+      if (c === 'continue' || c === 'resume') return pickChat(r) || true;
+      if (c === 'export') return exportAll(/chats?/i.test(r)) || true;
+      if (c === 'import') return importAll() || true;
+      if (c === 'pin' || c === 'pins') return pinCmd(r) || true;
+      if (c === 'retry' || c === 'regen') { const log = $('llAiLog'), me = log && Array.from(log.querySelectorAll('.llai-m.me')).filter(n => !/^\/(retry|regen)\b/i.test(String((n.body || n).innerText || '').trim())).pop(); if (!me) return tell('Nothing to retry yet.') || true;
+        const q = String((me.body || me).innerText || '').trim().replace(/^\/(quick|normal|deep|q|n|d)\s+/i, ''), md = /^(quick|normal|deep)$/i.test(r) ? r.toLowerCase() : ''; setTimeout(() => sendText((md ? '/' + md + ' ' : '') + q), 0); return true; } }
+    return old.apply(this, arguments); }; } catch (e) {}
+
+  /* ---- boot: watch the log for new answers ---- */
+  function boot() { const log = $('llAiLog'); if (!log) return false; scan(); new MutationObserver(() => { clearTimeout(boot.t); boot.t = setTimeout(scan, 200); }).observe(log, { childList: true, subtree: true }); return true; }
+  let n = 0; const iv = setInterval(() => { if (boot() || ++n > 120) clearInterval(iv); }, 500);
+  window.LLAIX7 = { pins, exportAll, importAll, doSearch, continueChat };
+})();
 
 })();
 </script>
