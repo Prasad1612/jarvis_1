@@ -14098,7 +14098,7 @@ const pick = (arr, q, key) => { const w = String(q).toLowerCase().split(/\s+/).f
   arr.forEach(x => { const t = String(x[key] || '').toLowerCase(); const s = t === String(q).toLowerCase() ? 2 : w.filter(a => t.includes(a)).length / (w.length || 1); if (s > bs) { bs = s; best = x; } });
   return bs >= 0.6 ? best : null; };
 let undoState = null;
-const write = (key, fn) => { const k = key.startsWith('lifeos') ? key : 'lifeos2_' + key, before = localStorage.getItem(k); fn(); undoState = { k, before, after: localStorage.getItem(k) }; refresh(); };
+const write = (key, fn) => { if (!c2Allow('save to ' + key)) throw new Error('🛡 Blocked: nothing is saved without your approval. Tap ✅ on the approval card (or type yes).'); const k = key.startsWith('lifeos') ? key : 'lifeos2_' + key, before = localStorage.getItem(k); fn(); undoState = { k, before, after: localStorage.getItem(k) }; refresh(); };
 function undo() {
   const u = undoState; if (!u) return 'Nothing to undo.';
   if (localStorage.getItem(u.k) !== u.after) { undoState = null; return 'That data has changed since, so I did not undo it.'; }
@@ -14329,7 +14329,7 @@ function runCmd(c) {
   if (c.tool === 'ai_checklist') return askLoad(() => aiChecklist(c.args.text), 'AI will draft the checklist.');
   const T = TOOLS[c.tool]; if (!T) return say('I could not do that.', 'sys');
   const missing = T.find?.(c.args); if (missing) return say(missing);
-  if (T.w && (cfg.confirm || !cfg.steps || cfg.sysoff || T.danger || c.force)) return choice((c.note ? c.note + '\n' : '') + (T.danger ? '⚠️ ' : '') + T.say(c.args) + '?',
+  if (T.w) return choice((c.note ? c.note + '\n' : '') + (T.danger ? '⚠️ ' : '') + T.say(c.args) + '?',
     [{ label: '✅ Yes, do it', fn: () => say(attempt(() => T.run(c.args))) }, { label: '❌ No', fn: () => say('Cancelled. Nothing was changed.', 'sys') }], 'rule', !!T.danger);
   say(attempt(() => T.run(c.args)), 'rule', T.w ? null : { q: lastQ, tab: c.args?.tab || activeTab(), src: 'rule' });
 }
@@ -14971,6 +14971,7 @@ ${tabCtx(tab)}
 Examples of commands on this app: ${ex}. If unsure, say so briefly. Today is ${addDays(0)}.`; })();
   const mentor = !howto && (MENTOR_Q.test(q) || /\b(mentor|coach)\b/i.test(q));
   if (mentor) { sys += '\n' + MENTOR; if (!plan) { try { sys += '\nUser trading data:\n' + (tabData('journal').lines + '\n' + tabData('trading').lines).slice(0, 420); } catch (e) {} } }
+  if (!howto) sys += c2Brief(tab);
   const hist = histForAI(mode, howto);
   const ask = howto ? `Q: ${cq}\nA:` : plan ? `${M.hint}\nAnswer ONLY the question below, using the DATA above.\nQuestion: ${cq}` : `${cq}\n(${M.hint})`;
   let r = await streamAI(() => [{ role: 'system', content: redact(sys) }, ...hist, { role: 'user', content: ask }], { tokens: howto ? Math.min(M.tokens, 120) : M.tokens, temp: Math.min(M.temp, .3), label: M.name + (howto ? ' · guide' : plan ? ' · data' : ' · chat'), think: cfg.think && !howto });
@@ -14996,6 +14997,7 @@ Examples of commands on this app: ${ex}. If unsure, say so briefly. Today is ${a
       r.out = firstOut;
     }
   }
+  try { r = (await c2Review(q, r, { sys, ask, M, mode, hist, data: !howto && plan })) || r; } catch (e) {}
   pushChat(cq, r.out);
   speak(r.out.slice(0, 400));
   if (r.out.length > 200 || mode === 'deep') attachActions(r.d, r.out, { q, tab, mode, src: 'ai' });
@@ -15396,7 +15398,7 @@ function openForm(E) { form = null; try { switchTab(E.tab); const fn = { task: '
   if (fn && typeof window[fn] === 'function') window[fn](); say(`Opened the ${tabLabel(E.tab)} tab` + (fn ? ' and its form.' : '. Use its + button to open the form.'), 'sys'); } catch (e) { say('Opened the tab. Use its + button.', 'sys'); } }
 function finishAdd() {
   const E = ENT[form.ek], ek = form.ek, v = fillDefaults(E, form.v); form = null; let rec;
-  try { if (E.create) { say(attempt(() => E.create(v))); remember_(ek); return followHint(ek); }
+  try { if (E.create) { if (!c2Allow('create ' + ek)) return say('🛡 Blocked: nothing is created without your approval. Tap ✅ Save.', 'sys'); say(attempt(() => E.create(v))); remember_(ek); return followHint(ek); }
     const row = { id: DB.id(), createdAt: new Date().toISOString(), ...E.build(v) }; rec = row;
     write(E.db, () => { if (E.set) eSet(E, eGet(E).concat([row])); else DB.push(E.db, row); }); } catch (e) { return say('❌ ' + fmtErr(e)); }
   planSrc = null; remember_(ek, rec); done(`✅ Saved ${E.n}: ${eLab(E, rec)}`, E, 'add', rec.id); followHint(ek, rec);
@@ -16281,7 +16283,7 @@ const MCP = (() => {
     const advice = K.kind === 'mentor' || K.kind === 'analysis' || /\b(change|improve|fix|focus|should)\b/i.test(q), role = (K.kind === 'mentor' ? '\n' + MENTOR : '') + (advice ? FORMAT : '');
     const sysFor = last => `${BRAIN.capLine()} Answer using ONLY the TOOL RESULTS (the user's real data).${cfg.sysoff ? ' AI only mode: if you need any detail, call a tool; for chit-chat or general knowledge that needs no app data, answer directly.' : ''} Never invent data. Be short, concrete, friendly. If something you need is unclear or missing, reply with exactly one line: ASK <one short question>.${role}\n` +
       (last ? 'Answer now.' : 'If you need other details, reply with exactly two lines and nothing else: line 1  CALL <tool> {json}  line 2  WHY <max 12 words: why this tool answers the question>\nTools: ' + Object.entries(T).filter(([n, t]) => t.g !== 'act' && toolOn(n)).map(([n, t]) => n + t.a + (cfg.sysoff ? ' = ' + String(t.d || '').slice(0, 90) : '')).join(cfg.sysoff ? '\n' : ' | ')) +
-      `\nHOW TO CALL: write ONE line exactly like  CALL <tool name> {"key":"value"}  using only the tool names above; dates as YYYY-MM-DD; read the result, then call again or answer. Never guess a tool name or a value.\n` + aiRules(K.ek || null, cfg.sysoff || BRAIN.tier() === 'mid') + `\nTOOL RESULTS:\n` + res.map(x => `[${x.n}] ${x.t}`).join('\n').slice(0, budget);
+      `\nHOW TO CALL: write ONE line exactly like  CALL <tool name> {"key":"value"}  using only the tool names above; dates as YYYY-MM-DD; read the result, then call again or answer. Never guess a tool name or a value.\n` + aiRules(K.ek || null, cfg.sysoff || BRAIN.tier() === 'mid') + c2Brief(K.tab || activeTab(), K.ek) + `\nTOOL RESULTS:\n` + res.map(x => `[${x.n}] ${x.t}`).join('\n').slice(0, budget);
     const extra = []; let out = '', sys = '';
     const RMAX = BRAIN.prof().rounds;
     for (let round = 0; round < RMAX; round++) {
@@ -16352,7 +16354,7 @@ const MCP = (() => {
     const sys = `You are the Life Ledger action planner. Today is ${addDays(0)}. ` + (js
       ? `Reply with ONE JSON object only: {"action":"add|edit|delete|copy|complete","entity":"${ek}","target":"existing item name (not for add)","fields":{only the listed keys}}.`
       : `Reply in plain lines: Action (add, edit, delete, copy or complete), Item: ${ek}, Target (existing item name, not for add), then one line per field, written as the field name, a colon and the value (for example "Title: buy milk"), using only these field names: ${E.f.map(f => f.l).join(', ')}. Never write the word "Label".`)
-      + ` ${aiRules(ek, cfg.sysoff || (() => { try { return BRAIN.tier() === 'mid'; } catch (e) { return false; } })())} Use the user's own words for titles and names. The user's own words are final: copy their values exactly. Never guess required details (amount, date, name) the user did not say: leave them out so the app asks. Optional fields (category, notes, description, details, target, time) are yours: ${mode === 'quick' ? 'leave them out unless the user said them.' : 'fill them with sensible values so the form is complete; write notes as one short helpful line.'}\n${PL.say}\n${pack}`;
+      + ` ${aiRules(ek, cfg.sysoff || (() => { try { return BRAIN.tier() === 'mid'; } catch (e) { return false; } })())} Use the user's own words for titles and names. The user's own words are final: copy their values exactly. Never guess required details (amount, date, name) the user did not say: leave them out so the app asks. Optional fields (category, notes, description, details, target, time) are yours: ${mode === 'quick' ? 'leave them out unless the user said them.' : 'fill them with sensible values so the form is complete; write notes as one short helpful line.'}\n${c2Brief(ENT[ek] && ENT[ek].tab, ek)}\n${PL.say}\n${pack}`;
     const parse = o => js ? (parseJSONLoose(o) || parseLines(o)) : (parseLines(String(o).split(/\n\s*User:/)[0]) || parseJSONLoose(o));
     /* AI-FIRST: Gemma fills the form (AI generated). The app only (1) hints what it can read in your message, (2) verifies every value against your words, (3) corrects or fills what Gemma got wrong or missed, and says so. */
     let rf = {}; if (A === 'add' && !cfg.sysoff) { try { rf = extract(E, text, {}); if (E === ENT.money) rf = { ...rf, ...moneyParse(text), ...(rf.mode ? { mode: rf.mode } : {}) }; } catch (e) {} }
@@ -16985,7 +16987,7 @@ function listen() {
   if (!SR) return void bubble('Voice input is not supported in this browser. Type instead.', 'ai', 'sys');
   if (rec) return; if (!cfg.on) useModel();
   let heard = false; const r = rec = new SR(); r.lang = cfg.lang; r.interimResults = false;
-  r.onresult = e => { heard = true; silent = 0; handle(e.results[0][0].transcript); };
+  r.onresult = e => { heard = true; silent = 0; try { c2Voice(e.results[0][0].transcript); } catch (x) {} handle(e.results[0][0].transcript); };
   r.onerror = e => { if (e.error !== 'no-speech' && e.error !== 'aborted') { listening = false; bubble('Mic: ' + e.error, 'ai', 'sys'); } };
   r.onend = () => { rec = null; $('llAiMic').classList.remove('rec'); if (!heard && listening && cfg.hands) { if (++silent < 3) setTimeout(listen, 250); else listening = false; } };
   $('llAiMic').classList.add('rec');
@@ -18070,8 +18072,9 @@ function roleBlocks(text, l) {                // read-only roles never change da
 /* ---------- slash dispatcher for the new commands ---------- */
 function extraSlash(text) {
   { const mm = text.match(/^\/(res|resources?|prompts?)\b\s*([\s\S]*)$/i); if (mm) return msSlash(mm[1].toLowerCase().startsWith('p') ? 'prompt' : 'res', mm[2].trim()); }
-  const m = text.match(/^\/(tasks?|skills?|auto|steps?|agent|notify|alerts?|history|hist|memory|mem|good|bad|aionly|system|battery|talk|just|role|roles|persona|agents|multi)\b\s*([\s\S]*)$/i); if (!m) return false;
+  const m = text.match(/^\/(tasks?|skills?|auto|steps?|agent|notify|alerts?|history|hist|memory|mem|good|bad|aionly|system|battery|talk|just|role|roles|persona|agents|multi|brain|control|modes)\b\s*([\s\S]*)$/i); if (!m) return false;
   const c = m[1].toLowerCase().replace(/s$/, ''), r = m[2].trim(), lw = r.toLowerCase();
+  if (c === 'brain' || c === 'control' || c === 'mode') { c2Panel(); return true; }
   if (c === 'aionly') { setSysOff(/^(off|0|no)$/.test(lw) ? false : /^(on|1|yes)$/.test(lw) ? true : !cfg.sysoff); return true; }
   if (c === 'system') { if (/^(on|off)$/.test(lw)) setSysOff(lw === 'off'); else say('Use /system off (AI only, rules off) or /system on (AI + system). Now: ' + (cfg.sysoff ? 'AI only' : 'AI + system'), 'sys'); return true; }
   if (m[1].toLowerCase() === 'agents' || c === 'multi') { const rm = lw.match(/^retry\s+(\d)$/); if (rm) { SS('agtry', String(Math.max(1, Math.min(5, +rm[1])))); say('🔁 Master will ask a sub agent up to ' + agTries() + ' time(s) until the answer is correct.', 'sys'); return true; } if (/^chat\s+(hide|off|0)$/.test(lw)) setMChat(false); else if (/^chat\s+(show|on|1)$/.test(lw) || lw === 'chat') setMChat(/^chat\s+/.test(lw) ? true : !cfg.mchat); else if (/^(on|1)$/.test(lw)) setMulti(true); else if (/^(off|0)$/.test(lw)) setMulti(false); else showAgents(); return true; }
@@ -18303,6 +18306,174 @@ function paintX() {
   document.body.classList.toggle('ll-sysoff', !!cfg.sysoff); document.body.classList.toggle('ll-talk', !!cfg.talk); try { paintRole(); paintMulti(); } catch (e) {} { const tb = $('llAiTalkBtn'); if (tb) { tb.textContent = cfg.talk ? '🗣 Just talk: ON' : '🗣 Just talk: OFF'; tb.classList.toggle('llq-on', !!cfg.talk); tb.title = 'ON = only you and the model: no agents, no system, no router, no tools, no skills'; tb.onclick = () => setTalk(!cfg.talk); } }
 }
 (function w3() { let n = 0; const iv = setInterval(() => { if ($('llAiSysBtn') || ++n > 60) { clearInterval(iv); if ($('llAiSysBtn')) $('llAiSysBtn').onclick = () => setSysOff(!cfg.sysoff); paintQ(); } }, 300); })();
+
+
+/* ═══════════════════════════════ CHAT v2 ═══════════════════════════════
+   1) 🛡 Approval firewall   : nothing is created / edited / copied / deleted until the HUMAN taps ✅ (or types / says yes)
+   2) 🎚 Answer depth        : Quick (short + needed details) · Normal (fuller) · Deep (no limit, but on-topic) · sized per model
+   3) 🗺 Atlas + playbooks   : why every tab exists, its form, its rules, your style. Injected before the AI works + `atlas` MCP tool
+   4) 🔎 System check        : system tells the AI when an answer is unrelated / has numbers that are not in your data (AI is asked once to fix it)
+   5) 🧩 Temporary sub agents: created for a task, announced, then you choose Keep or Delete (your own agents are never touched)
+   6) 🎨 Style memory        : your 👍 / 👎 teach the length / format you like
+   7) 🧠 Control centre      : /brain  (operating mode · role · depth · details · approval log)                            */
+const C2K = { audit: 'll_ai_audit', style: 'll_ai_style', seen: 'll_ai_tmpseen' };
+const c2J = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? d : v; } catch (e) { return d; } };
+const c2W = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+function c2Tier() { try { const t = BRAIN.tier(); return t === 'mid' ? 'mid' : t === 'small' ? 'small' : 'tiny'; } catch (e) { return 'tiny'; } }   // tiny = Gemma 3 270M · small = Qwen3 0.6B · mid = Gemma 4 E2B
+
+/* ---------- 1) 🛡 approval firewall ---------- */
+const C2A = { until: 0, why: '' };
+const C2_YES = /^\s*(yes|yeah|yep|y|ok|okay|sure|confirm|do it|go ahead|save|approve|approved)\s*[.!]?\s*$/i;
+function c2Audit(ok, what) { const a = c2J(C2K.audit, []); a.unshift({ t: Date.now(), ok: ok ? 1 : 0, w: String(what).slice(0, 110) }); c2W(C2K.audit, a.slice(0, 60)); }
+function c2Grant(why) { C2A.until = Date.now() + 8000; C2A.why = why; }                 // one human gesture = 8 seconds of permission
+function c2Allow(what) { const ok = Date.now() < C2A.until; c2Audit(ok, (ok ? 'approved by you (' + C2A.why + ') → ' : 'BLOCKED, no approval → ') + what); return ok; }
+function c2Voice(t) { if (C2_YES.test(String(t || ''))) c2Grant('spoken yes'); }
+document.addEventListener('click', e => {                                              // only REAL taps count: scripts / the AI cannot fake isTrusted events
+  if (!e.isTrusted || !e.target || !e.target.closest) return;
+  const b = e.target.closest('.llai-btns button, .llai-plan button');
+  if (b) { if (!/^\s*(❌|🚫|⏭|No\b|Cancel|Skip|None)/i.test(b.textContent)) c2Grant('tap: ' + b.textContent.trim().slice(0, 30)); return; }
+  if (e.target.closest('#llAiGo')) { const t = $('llAiTxt'); if (t && C2_YES.test(t.value)) c2Grant('typed yes'); }
+}, true);
+document.addEventListener('keydown', e => { if (e.isTrusted && e.key === 'Enter' && !e.shiftKey && e.target && e.target.id === 'llAiTxt' && C2_YES.test(e.target.value)) c2Grant('typed yes'); }, true);
+
+/* ---------- 2) 🎚 answer depth (token budget depends on the model; E2B multiplies the number by 4 inside the engine, capped at 1024) ---------- */
+const C2_DEPTH = {
+  quick:  { tk: { tiny: 60,  small: 80,  mid: 30  }, temp: .2, hint: 'QUICK: short and sweet. Give the answer plus only the details that are needed (exact names, numbers, dates from the data). No intro, no filler.' },
+  normal: { tk: { tiny: 140, small: 220, mid: 90  }, temp: .4, hint: 'NORMAL: give a clear, complete answer with the details that matter and a short reason. A few short sentences or bullets. Stay on what was asked.' },
+  deep:   { tk: { tiny: 260, small: 600, mid: 256 }, temp: .5, hint: 'DEEP: no length limit. Give a thorough, well-organised answer: the direct answer first, then every relevant detail from the data (exact numbers), the reasons, risks, options and next steps. Everything must relate to the question and the user\'s own data. Never drift to other topics and never pad.' }
+};
+['quick', 'normal', 'deep'].forEach(m => { const M = MODES[m], D = C2_DEPTH[m]; M.hint = D.hint; M.temp = D.temp; Object.defineProperty(M, 'tokens', { get: () => D.tk[c2Tier()], set: () => {}, configurable: true }); });
+
+/* ---------- 3) 🗺 atlas + playbooks ---------- */
+const C2_LOGIC = {
+  daily: 'A task has a title (required), a date (default today), an optional time and a priority high / medium / low. The period (morning < 12:00, afternoon < 17:00, evening < 21:00, night) is set from the time. Completing ticks it; deleting asks first and can be undone.',
+  goals: 'Goal progress runs 0 to 100; reaching 100 marks the goal completed. A goal has an optional deadline date, a priority and a category.',
+  habits: 'A habit has a weekly target (default 7). Each tick stores today\'s date in its completions; streaks are counted from those dates.',
+  money: 'An entry is income or expense with an amount, a description and a date (default today). The category is guessed from words (food, rent, transport, bills, health, salary…). Default payment mode is UPI.',
+  diary: 'There is one diary entry per date. New text is added to today\'s entry under the right time slot (morning, afternoon, evening, night).',
+  checklists: 'A checklist has a kind (for example trading or daily) and a list of items. Ticking an item changes only that item.',
+  watchlist: 'A watchlist row is a symbol in capital letters with a reason. Bias, event and outcome are filled in later.'
+};
+function c2Atlas(tab, full) {                                                          // what the page is, why it exists, how its form and rules work
+  tab = tab || activeTab(); const sp = SPEC[tab], why = (typeof MOTIVE !== 'undefined' && MOTIVE[tab]) || '', ek = TAB_ENT[tab], E = ek && ENT[ek], out = [];
+  out.push('TAB ' + tab + (typeof tabLabel === 'function' ? ' (' + tabLabel(tab) + ')' : '') + (why ? '\nWHY IT EXISTS: ' + why : '') + (sp && sp.about ? '\nWHAT IT IS: ' + sp.about : ''));
+  if (E) out.push('FORM "' + E.n + '" fields (* = required): ' + E.f.map(f => { let d = ''; try { d = f.def !== undefined ? (typeof f.def === 'function' ? f.def() : f.def) : ''; } catch (e) {} return (f.l || f.k) + (f.req ? '*' : '') + ' [' + f.t + (f.o ? ': ' + f.o.join('|') : '') + (d !== '' ? ', default ' + d : '') + ']'; }).join('; '));
+  else if (sp && sp.fields) out.push('FORM: ' + sp.fields);
+  if (C2_LOGIC[tab]) out.push('LOGIC: ' + C2_LOGIC[tab]);
+  if (sp && sp.cmds) out.push('COMMANDS: ' + sp.cmds.slice(0, full ? 8 : 4).join(' | '));
+  out.push('RULES: read the data with a tool before answering; never invent values; ask the user when something needed is missing. Create / edit / copy / delete are only PROPOSALS: the user approves every change on the approval card.');
+  const st = c2Style(); if (st) out.push(st);
+  return out.join('\n');
+}
+function c2Brief(tab, ek) {                                                            // short playbook added to the system prompt, sized to the model
+  try {
+    if (cfg.useskills === false) return '';
+    tab = tab || (ek && ENT[ek] && ENT[ek].tab) || activeTab(); const t = c2Tier(), E = ENT[ek || TAB_ENT[tab]], why = String((typeof MOTIVE !== 'undefined' && MOTIVE[tab]) || '').split(/(?<=\.)\s/)[0], st = c2Style();
+    let s = '\nPLAYBOOK for ' + tab + ': ' + why;
+    if (t !== 'tiny' && C2_LOGIC[tab]) s += ' ' + C2_LOGIC[tab];
+    if (t === 'mid' && E) s += ' Fields: ' + E.f.map(f => (f.l || f.k) + (f.req ? '*' : '')).join(', ') + '.';
+    s += ' The user approves every change.';
+    if (st) s += '\n' + st;
+    return s.slice(0, t === 'tiny' ? 300 : t === 'small' ? 620 : 1100);
+  } catch (e) { return ''; }
+}
+
+/* ---------- 6) 🎨 style memory (from 👍 / 👎) ---------- */
+function c2Feat(t) { t = String(t || ''); const w = t.split(/\s+/).filter(Boolean).length; return ['len:' + (w <= 25 ? 'short' : w <= 90 ? 'medium' : 'long'), /(^|\n)\s*([-*•]|\d+[.)])\s/.test(t) && 'bullets', (t.match(/\d/g) || []).length >= 4 && 'numbers', /[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/u.test(t) && 'emoji', /(^|\n)#{1,3}\s|\*\*[^*]+\*\*/.test(t) && 'headings'].filter(Boolean); }
+function c2Rate(good, text) { const s = c2J(C2K.style, { like: {}, dislike: {}, n: 0 }), side = good ? 'like' : 'dislike'; c2Feat(text).forEach(k => { s[side][k] = (s[side][k] || 0) + 1; }); s.n++; c2W(C2K.style, s); }
+const C2_SL = { 'len:short': 'short answers', 'len:medium': 'medium-length answers', 'len:long': 'long detailed answers', bullets: 'bullet points', numbers: 'real numbers', emoji: 'emojis', headings: 'headings and bold titles' };
+function c2Style() {
+  const s = c2J(C2K.style, null); if (!s || s.n < 3 || !cfg.mem) return ''; const net = k => (s.like[k] || 0) - (s.dislike[k] || 0), like = [], dis = [];
+  Object.keys(C2_SL).forEach(k => { const v = net(k); if (v >= 2) like.push(C2_SL[k]); else if (v <= -2) dis.push(C2_SL[k]); });
+  return (like.length || dis.length) ? 'USER STYLE (learned from their 👍/👎): ' + (like.length ? 'they like ' + like.join(', ') + '. ' : '') + (dis.length ? 'they dislike ' + dis.join(', ') + '.' : '') : '';
+}
+{ const _rate = window.__llaiRate; window.__llaiRate = function (good, q, text) { const ok = _rate ? _rate.apply(this, arguments) : false; try { if (ok !== false && cfg.mem) c2Rate(good, text); } catch (e) {} return ok; }; }
+
+/* ---------- 4) 🔎 system check: the system tells the AI when it is unrelated or ungrounded (it never silently rewrites the AI) ---------- */
+function c2Check(q, out, sys, grounded) {
+  const p = [], o = String(out || ''), qs = skWords(q).filter(w => w.length >= 4);
+  if (qs.length >= 2 && o.length > 80) { const ol = o.toLowerCase(); if (!qs.some(w => ol.includes(w.slice(0, 5)))) p.push('the answer does not mention anything you asked about'); }
+  if (grounded) { const all = agNums(o), d = String(sys || '').replace(/,/g, ''), bad = all.filter(n => !d.includes(n)); if (all.length >= 2 && bad.length >= 2 && bad.length / all.length > .5) p.push('numbers not found in your data: ' + bad.slice(0, 4).join(', ')); }
+  return p;
+}
+async function c2Review(q, r, x) {
+  if (!r || r.error || !r.out || cfg.talk) return r;
+  const p = c2Check(q, r.out, x.sys, x.data); if (!p.length) return r;
+  try { r.d.firstChild.textContent += ' · ⚠️ system check'; } catch (e) {}
+  say('🛡 System check: ' + p.join('; ') + '.', 'sys');
+  if (c2Tier() === 'tiny' || x.mode === 'quick') { say('The AI answer is kept as it is. Double-check those details, or ask again.', 'sys'); return r; }
+  const r2 = await streamAI(() => [{ role: 'system', content: redact(x.sys) }, ...x.hist, { role: 'user', content: x.ask }, { role: 'assistant', content: r.out.slice(0, 700) },
+    { role: 'user', content: 'SYSTEM CHECK: ' + p.join('; ') + '. Answer again. Answer ONLY this question: ' + redact(q).slice(0, 300) + '. Use only facts and numbers that are in the data above. If the data does not contain it, say so.' }], { tokens: x.M.tokens, temp: .2, label: x.M.name + ' · 🛡 system-guided retry' });
+  if (r2 && !r2.error && r2.out && !c2Check(q, r2.out, x.sys, x.data).length) { say('🛡 The system asked the AI to correct itself. The corrected answer is above; the first one is kept for reference.', 'sys'); return r2; }
+  say('🛡 The AI could not fix it. Its first answer is kept: please double-check it.', 'sys'); return r;
+}
+
+/* ---------- 5) 🧩 temporary sub agents (yours are never touched) ---------- */
+function c2TempClean() { try { const a = agGet(), keep = a.filter(x => !(x.temp && Date.now() - (x.at || 0) > 15 * 60e3)); if (keep.length !== a.length) agSet(keep); } catch (e) {} }
+function c2TempMake(q, K) {
+  const tab = (K && K.tab) || findTabIn(q) || activeTab(), lab = typeof tabLabel === 'function' ? tabLabel(tab) : tab;
+  const ag = { id: 'tmp-' + Date.now().toString(36), name: lab + ' Specialist', icon: '🧩', role: 'sub', on: true, temp: true, at: Date.now(), words: skWords(q).slice(0, 6).join(',') || tab, tabs: [tab], tools: ['summary', 'records', 'search'],
+    prompt: 'You are a temporary specialist made for this task about ' + lab + '. Read only the DATA of this area, find what matters for the question and report the finding, the risk and the next step. Never invent numbers.' };
+  agSet(agGet().concat([ag])); say('🆕 Temporary sub agent created for this task: 🧩 ' + ag.name + ' (reads: ' + ag.tabs.join(', ') + '). You decide afterwards whether it is kept.', 'sys'); return ag;
+}
+function c2TempDone(ag, ran) {
+  if (!ran) { agSet(agGet().filter(x => x.id !== ag.id)); return; }
+  const seen = c2J(C2K.seen, {}), tab = ag.tabs[0]; seen[tab] = (seen[tab] || 0) + 1; c2W(C2K.seen, seen); const rec = seen[tab] >= 2;
+  const keep = () => { agSet(agGet().map(x => x.id === ag.id ? Object.assign({}, x, { temp: false, auto: true, kept: true }) : x)); say('💾 Saved sub agent "' + ag.name + '" for future tasks. Manage it in /agents.', 'sys'); };
+  const del = () => { agSet(agGet().filter(x => x.id !== ag.id)); say('🗑 Temporary sub agent "' + ag.name + '" deleted.', 'sys'); };
+  const K1 = { label: '💾 Keep it', fn: keep }, D1 = { label: '🗑 Delete it', fn: del };
+  choice('🧩 Temporary sub agent "' + ag.name + '" finished its work. Keep it for future tasks?\nAI suggests: ' + (rec ? 'KEEP (you asked about this area ' + seen[tab] + ' times).' : 'DELETE (first time for this area; I suggest keeping it if it comes up again).'), rec ? [K1, D1] : [D1, K1], 'sys');
+}
+{ const _mr = multiRun; multiRun = async function (q, mode, K) {
+  if (!multiOn()) return false; c2TempClean(); let tmp = null;
+  try { if (K && K.data && !agPick(q, K).list.length) tmp = c2TempMake(q, K); } catch (e) {}
+  let r = false; try { r = await _mr(q, mode, K); } finally { if (tmp) c2TempDone(tmp, !!r); }
+  return r; }; }
+
+/* ---------- 7) 🧠 control centre: operating mode · role · depth · details · approval log ---------- */
+const C2_OPS = [
+  ['talk', '🗣', 'Just talk', 'You and the model only. No router, no system, no rules, no tools. Only your message and the AI answer show (and the thinking bubble if allowed).'],
+  ['aionly', '🧠', 'AI only', 'The AI is the only decision maker: it reads your data with tools and plans every create, edit, copy and delete. The system does not interfere; you give the final approval.'],
+  ['agent', '🤝', 'AI Agent (AI + system)', 'The AI leads. The system checks values and tells the AI when it is unrelated or wrong; if in doubt it does not change anything and informs you on the final approval card.'],
+  ['rules', '⚙️', 'System rules only', 'No AI. Instant rule-based commands. You still approve every change.']
+];
+const C2_ROLEINFO = { chatbot: 'reads: nothing of your data · changes: never', assistant: 'reads: your data through MCP tools · changes: never', agent: 'reads: yes · changes: proposals only, you approve each', mentor: 'reads: journal, money, habits history · changes: never' };
+const c2OpNow = () => cfg.talk ? 'talk' : cfg.route === 'rules' ? 'rules' : (cfg.route === 'ai' && cfg.sysoff) ? 'aionly' : 'agent';
+function c2SetOp(k) {
+  if (k === 'talk') { setTalk(true, true); return; }
+  if (cfg.talk) setTalk(false, true);
+  if (k === 'aionly') { setRoute('ai', true); setSysOff(true, true); }
+  else if (k === 'agent') { setSysOff(false, true); setRoute('mixed', true); }
+  else { setSysOff(false, true); setRoute('rules', true); }
+}
+function c2Panel() {
+  const d = bubble('', 'ai', 'sys'); d.classList.add('llai-plan'); const root = document.createElement('div'); root.className = 'llai-sk'; d.body.appendChild(root);
+  const el = (t, c, h) => { const e = document.createElement(t); if (c) e.className = c; if (h != null) e.innerHTML = h; return e; };
+  const pick = (title, list, cur, fn) => { root.appendChild(el('div', '', '<b>' + title + '</b>')); list.forEach(([k, ic, nm, ds]) => { const r = el('div', 'row' + (k === cur ? ' sel' : ''), '<b>' + ic + ' ' + esc(nm) + (k === cur ? ' ✓' : '') + '</b><small>' + esc(ds) + '</small>'); r.style.cursor = 'pointer'; r.onclick = () => { fn(k); render(); }; root.appendChild(r); }); };
+  const render = () => {
+    root.innerHTML = ''; const log = c2J(C2K.audit, []), blocked = log.filter(x => !x.ok).length, okN = log.filter(x => x.ok).length;
+    root.appendChild(el('div', '', '<b>🧠 Chat control centre</b> <small>model: ' + esc(aiName()) + ' · class: ' + ({ tiny: 'small (270M)', small: 'medium (0.6B)', mid: 'large (E2B)' }[c2Tier()]) + '</small>'));
+    root.appendChild(el('div', 'row', '<b>🛡 Approval firewall: always ON</b><small>No AI, tool or agent can create, edit, copy or delete anything until you tap ✅ (or type / say yes). Last 60 attempts: ' + okN + ' approved, ' + blocked + ' blocked.</small>'));
+    pick('How the chat works', C2_OPS, c2OpNow(), c2SetOp);
+    pick('AI role (compare)', [['auto', '🎭', 'Auto', 'Picks the role for each message'], ...Object.entries(ROLES).map(([k, v]) => [k, v[0], v[1], v[2] + ' · ' + C2_ROLEINFO[k]])], roleNow(), k => setRole(k, true));
+    pick('Answer depth', [['quick', '⚡', 'Quick', 'Short and sweet, with the details that are needed'], ['normal', '⚖️', 'Normal', 'More room: reasons and details'], ['deep', '🔬', 'Deep', 'No length limit, ultra-relevant detail, always about your question']], cfg.mode, setMode);
+    root.appendChild(el('div', '', '<b>Extras</b>'));
+    const bt = el('div', 'bt'), mk = (t, fn) => { const b = el('button', '', t); b.type = 'button'; b.onclick = () => { fn(); render(); }; bt.appendChild(b); };
+    mk(cfg.agentview ? '👁 Agent steps: shown' : '🙈 Agent steps: hidden', () => setAgentView(!cfg.agentview, true));
+    mk(cfg.multi ? '🕸 Multi-agent: ON' : '🕸 Multi-agent: OFF', () => setMulti(!cfg.multi, true));
+    mk(cfg.useskills ? '🧩 Skills + playbooks: ON' : '🧩 Skills + playbooks: OFF', () => { cfg.useskills = !cfg.useskills; SS('useskills', cfg.useskills ? '1' : '0'); });
+    mk(cfg.mem ? '🎨 Memory + style: ON' : '🎨 Memory + style: OFF', () => { cfg.mem = !cfg.mem; SS('memon', cfg.mem ? '1' : '0'); });
+    mk(cfg.think ? '💭 Thinking: ON' : '💭 Thinking: OFF', () => { cfg.think = !cfg.think; SS('think', cfg.think ? '1' : '0'); });
+    root.appendChild(bt);
+    const st = c2Style(); root.appendChild(el('div', 'row', '<b>🎨 What I learned about your style</b><small>' + esc(st || 'Not enough 👍 / 👎 yet (needs 3 ratings, memory ON).') + '</small>'));
+  };
+  render();
+}
+/* ---------- wiring ---------- */
+try { MCP.tools.atlas = { g: 'read', app: true, ic: '🗺', d: 'Read how a tab works: why it exists, its form fields, its rules and the user\'s style. Call this BEFORE creating or editing anything on that tab', a: ' {"tab":"money"}', rd: 'app guide for one tab', ex: 'how does the money tab work', def: { tab: 'money' },
+  run: async a => { const t = String(a && (a.tab || a.name) || '').toLowerCase(); return c2Atlas(SPEC[t] ? t : (tabOf(t) || activeTab()), true); } }; } catch (e) { console.warn('atlas tool', e); }
+try { SLASH.push({ n: 'brain', a: ['control', 'modes'], d: '🧠 control centre: operating mode, role, depth, approvals' }); } catch (e) {}
+c2TempClean();
 
 })();
 </script>
