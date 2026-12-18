@@ -187,11 +187,14 @@ const stripSpecial = t => String(t == null ? '' : t).replace(SPECIAL, '').replac
 const ANS_LABEL = /(?:^|\n)[ \t]*(?:\*\*|#+[ \t]*)?(?:final[ \t]+)?(?:answer|response|reply)(?:\*\*)?[ \t]*:(?:\*\*)?[ \t]*\n?/i;
 const cleanReason = t => String(t == null ? '' : t).replace(/^\s*(?:\*\*)?(?:reason(?:ing)?|thoughts?|thinking)(?:\*\*)?\s*:\s*/i, '').trim();
 function labelSplit(body) { const m = ANS_LABEL.exec(body); return m ? { thought: cleanReason(body.slice(0, m.index)), answer: body.slice(m.index + m[0].length).trim() } : null; }
-function splitThink(raw, openByDefault) {
+function splitThink(raw, openByDefault, labels) {
   let s = String(raw).replace(/Here is my thought process:\s*/gi, '<thinking>').replace(/Here is my response:\s*/gi, '</thinking>')      // Granite 3.x reasoning markers
     .replace(/<\|channel>\s*thought\s*/g, '<thinking>').replace(/<channel\|>/g, '</thinking>').replace(/<think>/g, '<thinking>').replace(/<\/think>/g, '</thinking>');
   if (openByDefault && s.indexOf('<thinking>') < 0) s = '<thinking>' + s;       // the chat template already wrote the opening <think>
   const o = s.indexOf('<thinking>');
+  if (o < 0 && s.indexOf('</thinking>') >= 0) { const k = s.indexOf('</thinking>'); return { thought: cleanReason(s.slice(0, k)), answer: cleanAns(s.slice(k + 11)), thinking: false }; }   // template already wrote the opening tag
+  if (o < 0 && labels && /^\s*(?:\*\*)?(?:reason(?:ing)?|thinking|thoughts?)(?:\*\*)?[ \t]*:/i.test(s)) {    // no tags at all, but "Reasoning: … Answer: …"
+    const L = labelSplit(s); return L ? { thought: L.thought, answer: cleanAns(L.answer), thinking: false } : { thought: cleanReason(s), answer: '', thinking: true }; }
   if (o < 0) { const t = s.trimStart(); if (t && t.length < 10 && '<thinking>'.startsWith(t)) return { thought: '', answer: '', thinking: true }; return { thought: '', answer: cleanAns(s), thinking: false }; }
   const c = s.indexOf('</thinking>', o), pre = s.slice(0, o);
   if (c < 0) {
@@ -208,7 +211,7 @@ function splitThink(raw, openByDefault) {
    think = the person switched 🧠 Think on for this question. Without it a model that still thinks on its own has its thinking hidden. */
 function shape(raw, o, think, final) {
   raw = stripSpecial(raw);
-  const sp = splitThink(raw, !!think && !!o._open);
+  const sp = splitThink(raw, !!think && !!o._open, !!think);
   if (think) { S.thought = sp.thought; if (sp.thought && o.onThought) o.onThought(sp.thought, sp.thinking); }
   let a = sp.answer;
   if (final && !a && !sp.thinking) a = raw.replace(/<\/?(?:think|thinking|answer)>/g, '').trim();
@@ -338,7 +341,7 @@ const ADAPT = {
         if (think && !native) { msgs = msgs.slice(); const l = msgs[msgs.length - 1]; msgs[msgs.length - 1] = { role: l.role, content: l.content + THINK_INSTR }; }
         const E = effective(m.id, think), plain = !tools && !o.json;       // chat uses the model's official values (or your Settings); the JSON planner and tool calls keep a low, tight temperature
         const temp = plain ? E.temp : tools ? Math.min(o.temp == null ? 0.2 : o.temp, 0.3) : (o.temp == null ? Math.min(E.temp, 0.4) : o.temp);
-        const req = { messages: msgs, max_tokens: (o.maxTokens || 256) + (native ? P.extraThink : 0), stream: true, temperature: temp, top_k: E.k, top_p: E.p,
+        const req = { messages: msgs, max_tokens: (o.maxTokens || 256) + (think ? P.extraThink : 0), stream: true, temperature: temp, top_k: E.k, top_p: E.p,
           chat_template_kwargs: { enable_thinking: native },           // the model's OWN template decides how thinking is switched (Qwen3 / Qwen3.5)
           reasoning_format: 'none',                                    // keep <think>…</think> in the text so shape() can show it in the thinking box
           ...(m.nocache ? { cache_prompt: false } : {}),               // hybrid (conv / Mamba) state cannot be partly reused
