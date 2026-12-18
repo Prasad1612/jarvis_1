@@ -14704,7 +14704,7 @@ async function streamAI(build, o = {}) {         // wrapper: same as before, the
 }
 async function streamAI0(build, o = {}) {         // live AI bubble with timer; returns { d, out, error }
   if (busy) { say('Still answering. Tap ⏹ to stop it first.', 'sys'); return null; }
-  const d = bubble('…', 'ai', 'ai'); d.firstChild.textContent = TAGS.ai + (o.label ? ' · ' + o.label : ''); if (o.hide) d.body.textContent = '✍️ Gemma is working on it…';
+  const d = bubble('…', 'ai', 'ai'); d.firstChild.textContent = TAGS.ai + (o.label ? ' · ' + o.label : ''); if (o.hide) d.body.textContent = '✍️ ' + aiName() + ' is working on it…';
   LLSC.begin(d);
   const t0 = Date.now(); let first = false, cut = false, think = null, lastPaint = 0, lastLoop = 0, lastTh = 0, thNat = '', thTag = ''; setBusyUI(true);
   const secs = () => Math.round((Date.now() - t0) / 1000);
@@ -14758,7 +14758,9 @@ function speak(t) {
   if (!cfg.speak || !window.speechSynthesis) return next();
   speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t.replace(/[*_#`•📊✅⚠️]/gu, '')); u.lang = cfg.lang; u.onend = next; speechSynthesis.speak(u);
 }
-const TAGS = { rule: '⚙️ Rule-based', ai: '🤖 AI generated (Gemma)', sys: 'ℹ️ System' };
+/* the tag names the model that is really loaded (Gemma 3, Gemma 4, Qwen3, Gemini API ...), never a fixed word */
+const aiName = () => { let n = ''; try { n = String(modelLabel() || '').replace(/^Ready\s*\(|\)$/g, '').trim(); } catch (e) {} return !n || /^(auto|model)$/i.test(n) ? 'AI model' : n; };
+const TAGS = { rule: '⚙️ Rule-based', get ai() { return '🤖 AI generated (' + aiName() + ')'; }, sys: 'ℹ️ System' };
 /* one place that decides where the chat scrolls while an answer is being written */
 const LLSC = window.LLSC = (() => {
   let live = null;                                   // { d, follow, touched }
@@ -14796,7 +14798,7 @@ const say = (t, src = 'rule', meta) => { const d = bubble(t, 'ai', src); if (src
 const libGet = () => { try { return JSON.parse(LS('saved') || '[]'); } catch (e) { return []; } };
 const libSet = a => { try { SS('saved', JSON.stringify(a.slice(0, 100))); return true; } catch (e) { return false; } };
 const stamp = () => { const n = new Date(); return ymd(n) + '-' + String(n.getHours()).padStart(2, '0') + String(n.getMinutes()).padStart(2, '0'); };
-const SRC_NAME = { ai: 'AI generated (Gemma) - double-check important numbers', rule: 'Rule-based summary (no AI)', sys: 'System' };
+const SRC_NAME = { get ai() { return 'AI generated (' + aiName() + ') - double-check important numbers'; }, rule: 'Rule-based summary (no AI)', sys: 'System' };
 function mkItem(text, meta) {
   let data = ''; try { data = meta.tab ? tabData(meta.tab).lines : ''; } catch (e) {}
   return { id: Date.now().toString(36), at: new Date().toISOString(), title: String(meta.q || meta.tab || 'Analysis').slice(0, 70), text: redact(text).slice(0, 20000), tab: meta.tab || '', mode: meta.mode || '', src: meta.src || 'ai', q: meta.q || '', data: meta.src === 'ai' ? redact(data).slice(0, 3000) : '' };
@@ -15383,7 +15385,7 @@ function taskStateFlow(text) {
 
 /* ---- edit ---- */
 function startEdit(ek, text, ai) {
-  if (ek === 'task' && (STATE_RX.test(text) || UNDO_RX.test(text)) && !/\b(rename|reschedule|change|update|modify|edit|move|priority)\b/i.test(text)) return taskStateFlow(text);
+  if (ek === 'task' && (STATE_RX.test(text) || UNDO_RX.test(text)) && !/\b(rename|reschedule|move|priority|title|name|time|at\s+\d)\b/i.test(text.replace(UNDO_RX, ' ').replace(STATE_RX, ' ').replace(/\b(?:task|tasks)\b/gi, ' '))) return taskStateFlow(text);   // "change/update/set X to done" is a tick change, not a field edit
   const E = ENT[ek]; let q = text, change = null, m;
   const fields = E.editFields || E.f.filter(f => !(E.noEdit || []).includes(f.k));
   const E2 = E.editFields ? { ...E, f: fields } : E;
@@ -15403,7 +15405,12 @@ function askEditField() {
 }
 const callOpen = (fn, id) => { try { const E = null; window[fn](id); say('Opened the edit form. Change it there and press Save.', 'sys'); } catch (e) { say('I could not open the form. Open the tab and use the ✏️ button.', 'sys'); } };
 function confirmEdit(ek, r, change) {
-  if (ek === 'task' && Object.keys(change).length === 1 && 'done' in change && !!r.done === !!change.done) return say(`"${r.title}" (${r.date || 'no date'}) is already ${tickTxt(r.done)}, so nothing to change.`);
+  /* never ask "yes?" for a change that changes nothing: read the real current values first (tick box too) and keep only the fields that really differ */
+  change = { ...change };
+  if (ek === 'task' && 'done' in change) change.done = typeof change.done === 'string' ? !/^\s*(false|no|0|undone|not\s*done|untick(ed)?|open)\s*$/i.test(change.done) : !!change.done;   // the text "false" must never count as true
+  const _same = (k, v) => ek === 'task' && k === 'done' ? !!r.done === v : (Array.isArray(r[k]) || Array.isArray(v) ? JSON.stringify(r[k] || []) === JSON.stringify(v || []) : String(r[k] == null ? '' : r[k]).trim().toLowerCase() === String(v == null ? '' : v).trim().toLowerCase());
+  const _noop = Object.keys(change).filter(k => _same(k, change[k])); _noop.forEach(k => delete change[k]);
+  if (!Object.keys(change).length) return say(ek === 'task' && _noop.includes('done') ? `"${r.title}" (${r.date || 'no date'}) is already ${tickTxt(r.done)}, so nothing to change.` : `Nothing to change: ${eLab(ENT[ek], r)} already has ${_noop.length > 1 ? 'those values' : 'that value'}.`);
   const E = ENT[ek], desc = Object.entries(change).map(([k, v]) => { if (E === ENT.task && k === 'done') return 'Status: ' + tickTxt(r.done) + ' → ' + tickTxt(v); const f = E.f.find(x => x.k === k) || { l: k, t: 'text' }; return `${f.l}: ${fmtV(f, r[k])} → ${fmtV(f, v)}`; }).join('\n');
   if (E === ENT.trade && ('entry' in change || 'exit' in change || 'qty' in change)) { const n = E.build({ ...r, ...change, result: change.result || (r.result === 'ongoing' ? undefined : r.result) }); change = { ...change, pnl: n.pnl, exit: n.exit, result: change.result || n.result }; }
   if (E === ENT.task && change.time) change = { ...change, period: periodNow(+change.time.slice(0, 2)) };
@@ -15891,6 +15898,15 @@ const SCENE = {
   settings: 'Settings: theme, profile, backup/restore and Google Sheet sync. Never read or show secrets or tokens.'
 };
 /* compact JSON context the model sees: the tab, its real form fields, and the latest items (so "that goal" can be found) */
+/* Facts the AI must never guess: the real dates, the tick state, and which tab / form holds what. */
+function aiRules(ek, mid) {
+  const wd = WDN[new Date().getDay()][0].toUpperCase() + WDN[new Date().getDay()].slice(1);
+  let s = `DATES: today is ${wd} ${addDays(0)}; yesterday / previous day = ${addDays(-1)}; day before yesterday = ${addDays(-2)}; tomorrow = ${addDays(1)}. Write every date as YYYY-MM-DD. If the user names no date for an existing item, they mean TODAY's.`;
+  if (ek === 'task') s += ' TICK: the user\'s words decide the tick box. "done / complete / tick" = tick it, "undone / untick / reopen / not done" = untick it. Use action complete for both (the app reads the user\'s words and the real date). The list of existing tasks shows each one\'s current state: never propose a change to the state it already has.';
+  if (mid) { try { s += '\nAPP MAP (tab: item(field, field*=required, field:type)):\n' + appFormMap(); } catch (e) {} }
+  return s;
+}
+function appFormMap() { return Object.keys(ENT).map(k => { let t = ENT[k].tab; try { t = tabLabel(ENT[k].tab); } catch (e) {} return t + ': ' + schemaLine(k); }).join('\n'); }
 function schemaLine(ek) { const E = ENT[ek]; return `${ek}(${E.f.map(f => f.k + (f.req ? '*' : '') + (f.t === 'enum' ? ':' + f.o.join('|') : f.t === 'num' ? ':number' : f.t === 'date' ? ':date' : '')).join(', ')})`; }
 function jsonCtx(tab) {
   const ek = TAB_ENT[tab], o = { today: addDays(0), tab, page: pagePath(tab) };
@@ -16272,7 +16288,7 @@ const MCP = (() => {
     const body = text.replace(MCP_VERB, ' ').replace(new RegExp('\\b(?:' + E.al + ')\\b', 'ig'), ' ').replace(/\b(please|pls|can you|could you|i want to|i need to|a|an|the|my)\b/ig, ' ').replace(/\s+/g, ' ').trim();
     let pack = `ENTITY: ${schemaLine(ek)}\nREQUIRED: ${E.f.filter(f => f.req).map(f => f.k).join(', ') || 'none'}`;
     { const uv = usualVals(ek); if (uv) pack += '\nYOUR USUAL VALUES (reuse these exact names when they fit, otherwise write a new short one): ' + uv; }
-    if (A !== 'add') { let c = []; try { c = cands(E, body); } catch (e) {} const rows = (c.length ? c : eGet(E).slice(-8).reverse()).slice(0, 6); pack += `\nEXISTING ${E.n}s: ` + (rows.map(r => '"' + eLab(E, r).slice(0, 40) + '"').join(' | ') || 'none'); }
+    if (A !== 'add') { let c = []; try { c = cands(E, body); } catch (e) {} const rows = (c.length ? c : eGet(E).slice(-8).reverse()).slice(0, 6); pack += `\nEXISTING ${E.n}s` + (E === ENT.task ? ' (title · date · ✅ done / ⬜ not done)' : '') + ': ' + (rows.map(r => '"' + (E === ENT.task ? rLab(E, r) : eLab(E, r).slice(0, 40)) + '"').join(' | ') || 'none'); }
     else if (SAMPLE[ek]) pack += `\nEXAMPLE\nUser: ${SAMPLE[ek].say}\n` + (js ? 'JSON: ' + JSON.stringify({ action: 'add', entity: ek, fields: SAMPLE[ek].f }) : exLines(ek));
     if (ctx?.extra) pack += '\nPAGE DETAILS:\n' + ctx.extra;
     if (mode === 'deep') { try { pack += '\nPAGE CONTEXT:\n' + pageAgentCtx(E.tab, 900); } catch (e) {} } else if (mode === 'normal') { try { pack += '\nPAGE: ' + (MOTIVE[E.tab] || aboutTab(E.tab) || '').replace(/\s+/g, ' ').slice(0, 140); } catch (e) {} }
@@ -16280,7 +16296,7 @@ const MCP = (() => {
     const sys = `You are the Life Ledger action planner. Today is ${addDays(0)}. ` + (js
       ? `Reply with ONE JSON object only: {"action":"add|edit|delete|copy|complete","entity":"${ek}","target":"existing item name (not for add)","fields":{only the listed keys}}.`
       : `Reply in plain lines: Action (add, edit, delete, copy or complete), Item: ${ek}, Target (existing item name, not for add), then "Label: value" lines using only these labels: ${E.f.map(f => f.l).join(', ')}.`)
-      + ` Use the user's own words for titles and names. The user's own words are final: copy their values exactly. Never guess required details (amount, date, name) the user did not say: leave them out so the app asks. Optional fields (category, notes, description, details, target, time) are yours: ${mode === 'quick' ? 'leave them out unless the user said them.' : 'fill them with sensible values so the form is complete; write notes as one short helpful line.'}\n${PL.say}\n${pack}`;
+      + ` ${aiRules(ek, (() => { try { return BRAIN.tier() === 'mid'; } catch (e) { return false; } })())} Use the user's own words for titles and names. The user's own words are final: copy their values exactly. Never guess required details (amount, date, name) the user did not say: leave them out so the app asks. Optional fields (category, notes, description, details, target, time) are yours: ${mode === 'quick' ? 'leave them out unless the user said them.' : 'fill them with sensible values so the form is complete; write notes as one short helpful line.'}\n${PL.say}\n${pack}`;
     const parse = o => js ? (parseJSONLoose(o) || parseLines(o)) : (parseLines(String(o).split(/\n\s*User:/)[0]) || parseJSONLoose(o));
     /* AI-FIRST: Gemma fills the form (AI generated). The app only (1) hints what it can read in your message, (2) verifies every value against your words, (3) corrects or fills what Gemma got wrong or missed, and says so. */
     let rf = {}; if (A === 'add' && !cfg.sysoff) { try { rf = extract(E, text, {}); if (E === ENT.money) rf = { ...rf, ...moneyParse(text), ...(rf.mode ? { mode: rf.mode } : {}) }; } catch (e) {} }
@@ -16355,7 +16371,7 @@ const MCP = (() => {
     card.step('System check against your message').ok(rows.map(r => `${r.i} ${r.k}: ${r.v}`).join('\n') + (notes.length ? '\n' + notes.join('\n') : '') + '\n✔ you said · 🤖 AI filled (notes / details it wrote) · 🛠 system filled or corrected' || 'Nothing to check: I will ask you the details.');
     card.finish(`Planned in ${Math.round((Date.now() - t0) / 1000)}s`);
     const vl = { add: 'Create', edit: 'Change', delete: 'Delete', copy: 'Copy', complete: 'Mark done' }[v.A] || v.A;
-    planCard(`🧭 ${vl} ${E2.n}`, rows, `📍 ${pagePath(E2.tab)} · AI generated, system verified · nothing is saved until you approve`, usedModel ? 'ai' : 'rule');
+    planCard(`🧭 ${vl} ${E2.n}`, rows, `📍 ${pagePath(E2.tab)} · AI generated (${aiName()}), system verified · nothing is saved until you approve`, usedModel ? 'ai' : 'rule');
     return brainRun(v, text, E2.tab) || true;
   }
 
@@ -16690,7 +16706,7 @@ const MCP = (() => {
     const sure = !BRAIN.aiFirst() && Dm && Dm.conf >= .6 && Dm.scope === S.scope && Dm.need === S.need;       // rules and Decision Maker agree with high confidence → no need to spend a Gemma generation
     let M = Dm, raw = '';
     if (!sure && (cfg.sysoff || BRAIN.prof().gemmaRouter || BRAIN.aiFirst())) {
-      const s2 = card.step('Gemma guess (knows my tools + tabs)'); let G = null;
+      const s2 = card.step(aiName() + ' guess (knows my tools + tabs)'); let G = null;
       try { raw = await callModel(ROUTER_SYS(), 'User: ' + q.slice(0, 400) + '\nJSON:', fmtMode() === 'json', 320); G = cleanGuess(parseJSONLoose(raw)) || cleanGuess(lineGuess(raw));
         if (!G) { raw = await callModel(ROUTER_SYS_LINES(), 'User: ' + q.slice(0, 400) + '\nscope:', false, 90); G = cleanGuess(lineGuess('scope:' + raw)); } } catch (e) {}
       if (G) s2.ok(fmtG(G)); else s2.fail('(could not read a JSON answer)\n' + String(raw || '').slice(0, 300));
