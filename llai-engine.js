@@ -183,6 +183,10 @@ const cleanAns = t => String(t).replace(/<\/?answer>/g, '').replace(/<\/?(?:a(?:
 /* Chat-format / end-of-turn tokens that small models sometimes print as text (ChatML, Granite, Gemma, Llama, LFM) */
 const SPECIAL = /<\|(?:im_start|im_end|endoftext|end_of_text|start_of_role|end_of_role|eot_id|start_header_id|end_header_id|tool_call_start|tool_call_end|startoftext)\|>|<(?:start|end)_of_turn>|<\/?s>/g;
 const stripSpecial = t => String(t == null ? '' : t).replace(SPECIAL, '').replace(/^\s*(?:assistant|model)\s*\n/i, '');
+/* Small models often write "Reason: … Answer: …" inside the thinking tag instead of closing it. A line that starts with "Answer:" (or Final answer / Response) ends the reasoning. */
+const ANS_LABEL = /(?:^|\n)[ \t]*(?:\*\*|#+[ \t]*)?(?:final[ \t]+)?(?:answer|response|reply)(?:\*\*)?[ \t]*:(?:\*\*)?[ \t]*\n?/i;
+const cleanReason = t => String(t == null ? '' : t).replace(/^\s*(?:\*\*)?(?:reason(?:ing)?|thoughts?|thinking)(?:\*\*)?\s*:\s*/i, '').trim();
+function labelSplit(body) { const m = ANS_LABEL.exec(body); return m ? { thought: cleanReason(body.slice(0, m.index)), answer: body.slice(m.index + m[0].length).trim() } : null; }
 function splitThink(raw, openByDefault) {
   let s = String(raw).replace(/Here is my thought process:\s*/gi, '<thinking>').replace(/Here is my response:\s*/gi, '</thinking>')      // Granite 3.x reasoning markers
     .replace(/<\|channel>\s*thought\s*/g, '<thinking>').replace(/<channel\|>/g, '</thinking>').replace(/<think>/g, '<thinking>').replace(/<\/think>/g, '</thinking>');
@@ -192,10 +196,13 @@ function splitThink(raw, openByDefault) {
   const c = s.indexOf('</thinking>', o), pre = s.slice(0, o);
   if (c < 0) {
     const body = s.slice(o + 10), a = body.indexOf('<answer>');
-    if (a >= 0) return { thought: body.slice(0, a).trim(), answer: cleanAns(body.slice(a)), thinking: false };
-    return { thought: body.trim(), answer: '', thinking: true };
+    if (a >= 0) return { thought: cleanReason(body.slice(0, a)), answer: cleanAns(body.slice(a)), thinking: false };
+    const L = labelSplit(body); if (L) return { thought: L.thought, answer: cleanAns(L.answer), thinking: false };
+    return { thought: cleanReason(body), answer: '', thinking: true };
   }
-  return { thought: s.slice(o + 10, c).trim(), answer: cleanAns(pre + s.slice(c + 11)), thinking: false };
+  const th = s.slice(o + 10, c), ans = cleanAns(pre + s.slice(c + 11));
+  if (!ans) { const L = labelSplit(th); if (L && L.answer) return { thought: L.thought, answer: cleanAns(L.answer), thinking: false }; }
+  return { thought: cleanReason(th), answer: ans, thinking: false };
 }
 /* One place that turns raw model text into { answer }, reports the thinking to the chat box, and never leaks markers.
    think = the person switched 🧠 Think on for this question. Without it a model that still thinks on its own has its thinking hidden. */

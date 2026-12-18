@@ -14658,7 +14658,7 @@ async function streamAI0(build, o = {}) {         // live AI bubble with timer; 
         if (!o.hide && n - lastPaint >= 50) { lastPaint = n; d.body.textContent = full; stick(); }
         if (!cut && n - lastLoop >= 250) { lastLoop = n; if (loopy(full, o.tokens)) { cut = true; stopAI(false); } } } });
     if (!out) { d.firstChild.className = 'llai-tag sys'; d.firstChild.textContent = TAGS.sys; d.body.textContent = cut ? '✂️ The model kept thinking without answering, so I stopped it. Try again, or switch 🧠 Think off.' : '⏹ Stopped.'; thinkDone(); setReady(); return { d, out: '', error: true }; }
-    let fin = out; { const sp = splitThinkTags(out); if (sp.tagged) { if (sp.think) thinkUI(joinTh(thNat, sp.think), false); fin = sp.answer || (o.think ? '(The model only wrote its thinking. Open 🧠 above to read it, or ask again.)' : out); } }
+    let fin = out; { const sp = splitThinkTags(out); if (sp.tagged) { if (sp.think) thinkUI(joinTh(thNat, sp.think), false); fin = sp.answer || String(sp.think || '').replace(/^\s*(?:reason(?:ing)?|thoughts?)\s*:\s*/i, '').trim() || out;   /* only reasoning came back: show that text as the message, no warning */ } }
     if (cut) { const seen = new Set(); fin = out.split('\n').slice(0, -1).filter(x => { const k = x.trim().toLowerCase(); if (!k) return true; if (seen.has(k)) return false; seen.add(k); return true; }).join('\n').trim() || out; }
     if (o.hide && !stopped) {
       // JSON / structured draft: show raw output in a collapsible box (like thinking), then a human-readable .md-style summary in the main bubble
