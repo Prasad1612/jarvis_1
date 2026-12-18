@@ -2539,7 +2539,8 @@ body.light-theme input[type="date"],body.light-theme input[type="time"],body.lig
 </style>
 <style id="llai-colors">
 body:not(.ll-plain) #llAi .llai-agent .sh b::before{display:inline-block;margin-right:6px;padding:0 6px;border-radius:999px;font-size:9.5px;font-weight:800;letter-spacing:.4px;vertical-align:1px;color:#0b0f1a}
-body:not(.ll-plain) #llAi .st.k-mcp{box-shadow:inset 3px 0 0 #14b8a6}body:not(.ll-plain) #llAi .st.k-mcp .sh b{color:#2dd4bf}body:not(.ll-plain) #llAi .st.k-mcp .sh b::before{content:'🔧 MCP TOOL';background:#14b8a6}
+body:not(.ll-plain) #llAi .st.k-mcp{box-shadow:inset 3px 0 0 #14b8a6}body:not(.ll-plain) #llAi .st.k-mcp .sh b{color:#2dd4bf}body:not(.ll-plain) #llAi .st.k-mcp .sh b::before{content:'🔧 AI TOOL';background:#14b8a6}
+body:not(.ll-plain) #llAi .st.k-think{box-shadow:inset 3px 0 0 #f472b6}body:not(.ll-plain) #llAi .st.k-think .sh b{color:#f9a8d4}body:not(.ll-plain) #llAi .st.k-think .sh b::before{content:'🧠 AI THINK';background:#f472b6}
 body:not(.ll-plain) #llAi .st.k-ai{box-shadow:inset 3px 0 0 #a78bfa}body:not(.ll-plain) #llAi .st.k-ai .sh b{color:#c4b5fd}body:not(.ll-plain) #llAi .st.k-ai .sh b::before{content:'🤖 AI CHAT';background:#a78bfa}
 body:not(.ll-plain) #llAi .st.k-sample{box-shadow:inset 3px 0 0 #f59e0b}body:not(.ll-plain) #llAi .st.k-sample .sh b{color:#fbbf24}body:not(.ll-plain) #llAi .st.k-sample .sh b::before{content:'📄 SAMPLE JSON';background:#f59e0b}
 body:not(.ll-plain) #llAi .st.k-sys{box-shadow:inset 3px 0 0 #38bdf8}body:not(.ll-plain) #llAi .st.k-sys .sh b{color:#7dd3fc}body:not(.ll-plain) #llAi .st.k-sys .sh b::before{content:'⚙️ SYSTEM';background:#38bdf8}
@@ -14712,10 +14713,10 @@ async function streamAI0(build, o = {}) {         // live AI bubble with timer; 
     if (o.hide || !o.think || !cfg.showthink || !txt) return;
     if (!think) { const det = document.createElement('details'), sm = document.createElement('summary'), bx = document.createElement('div'); det.className = 'llai-think'; det.open = true; det.append(sm, bx); d.insertBefore(det, d.body); think = { det, sm, bx, live: true }; }
     think.bx.textContent = txt; think.bx.scrollTop = 1e9;
-    if (live === false && think.live) thinkDone(); else if (think.live) think.sm.innerHTML = '<span class="dot"></span> Thinking… ' + secs() + 's';
+    if (live === false && think.live) thinkDone(); else if (think.live) think.sm.innerHTML = '<span class="dot"></span> Thinking… ' + secs() + 's · ~' + Math.ceil(txt.length / 4) + ' tokens';
     stick(); };
-  const thinkDone = () => { if (think && think.live) { think.live = false; think.det.open = false; think.sm.textContent = '🧠 Thought for ' + secs() + 's (tap to read)'; } };
-  const tick = setInterval(() => { const th = think && think.live; setSt((th ? 'Thinking… ' : first ? 'Writing… ' : 'Reading your data… ') + secs() + 's  (⏹ to stop)'); if (th) think.sm.innerHTML = '<span class="dot"></span> Thinking… ' + secs() + 's'; }, 500);
+  const thinkDone = () => { if (think && think.live) { think.live = false; think.det.open = false; think.sm.textContent = '🧠 Thought for ' + secs() + 's · ~' + Math.ceil(String(think.bx.textContent || '').length / 4) + ' tokens (tap to read)'; } };
+  const tick = setInterval(() => { const th = think && think.live; setSt((th ? 'Thinking… ' : first ? 'Writing… ' : 'Reading your data… ') + secs() + 's  (⏹ to stop)'); if (th) think.sm.innerHTML = '<span class="dot"></span> Thinking… ' + secs() + 's · ~' + Math.ceil(String(think.bx.textContent || '').length / 4) + ' tokens'; }, 500);
   try {
     const out = await gen(build, { tokens: o.tokens, temp: o.temp, json: o.json, think: o.think && !o.hide, media: o.media,
       onPrompt: ms => {                                              // 🔍 collapsible box: exactly what the model was given (system + data + chat), to analyse wrong answers
@@ -16104,7 +16105,7 @@ function mcpClassify(raw) {
   return { kind, data, ek, tab };
 }
 /* live "agent activity" card: each step shows ⏳ then ✓ with the tool result inside (tap a step title bar to fold) */
-const stepKind = l => /^(Load form fields|.*sample)/i.test(l) ? 'sample' : /^(Reading |AI asked for |Finding relevant)/.test(l) ? 'mcp' : /^(Gemma|Qwen|Gemini|AI model|Ask the AI|Asking the AI|Missing .*AI|Small-model)/.test(l) ? 'ai' : 'sys';
+const stepKind = l => /^(Load form fields|.*sample)/i.test(l) ? 'sample' : /^\ud83e\udde0/.test(l) ? 'think' : /^(Reading |AI asked for |Finding relevant|\ud83e\udde9|\ud83d\udcbe)/.test(l) ? 'mcp' : /^(Gemma|Qwen|Gemini|AI model|Ask the AI|Asking the AI|Missing .*AI|Small-model)/.test(l) ? 'ai' : 'sys';
 function agentCard(title) {
   const b = $('llAiLog'), d = document.createElement('details'); d.className = 'llai-agent'; d.open = true; b.querySelector('.llai-welcome')?.remove();
   const near = () => b.scrollHeight - b.scrollTop - b.clientHeight < 160, stick = () => { if (LLSC.busy()) return LLSC.paint(); if (near()) b.scrollTop = b.scrollHeight; };
@@ -16244,21 +16245,31 @@ const MCP = (() => {
     const pre = ctx?.pre || [], sts = (pre.length || cfg.sysoff) ? [] : starters(K, q); if (!sts.length && !pre.length && !cfg.sysoff) { card.finish('MCP tools are off or blocked → answering without your app data'); return ask(q, mode, { ...K, data: false }); }
     const res = [...pre]; for (const [n, a] of sts) { const st = card.step('Reading ' + lbl(n, a)); const t = await run(n, a); st.ok(t); res.push({ n, a, t }); }
     card.title('Asking the AI model…');
+    try {                                                                                        // what the AI is allowed to see besides tools: skills and memory (so you can watch it)
+      const sk = cfg.useskills && !cfg.talk ? (skillsBlock(q), skLast.slice()) : null;
+      card.step('\ud83e\udde9 Skills · ' + (sk === null ? 'OFF' : sk.length ? sk.join(', ') : 'none matched')).ok(sk === null ? 'Skills are OFF (/skills on).' : sk.length ? 'These saved skills match your words, so their text is added to the AI prompt:\n' + sk.map(x => '\u2022 ' + x).join('\n') : 'No saved skill matches this request, so none is sent.');
+      const mb = cfg.mem ? memBest(q, taskType(q), 3) : null;
+      card.step('\ud83d\udcbe Memory · ' + (mb === null ? 'OFF' : mb.length + ' past item' + (mb.length === 1 ? '' : 's') + ' used')).ok(mb === null ? 'Agent memory is OFF (/memory on).' : mb.length ? 'Similar earlier requests that worked, added as hints:\n' + mb.map(e => '\u2022 ' + String(e.q || '').slice(0, 70) + (e.ex ? ' \u2192 ' + String(e.ex).slice(0, 90) : '')).join('\n') : 'Nothing similar in memory yet.');
+    } catch (e) {}
     const advice = K.kind === 'mentor' || K.kind === 'analysis' || /\b(change|improve|fix|focus|should)\b/i.test(q), role = (K.kind === 'mentor' ? '\n' + MENTOR : '') + (advice ? FORMAT : '');
     const sysFor = last => `${BRAIN.capLine()} Answer using ONLY the TOOL RESULTS (the user's real data).${cfg.sysoff ? ' AI only mode: if you need any detail, call a tool; for chit-chat or general knowledge that needs no app data, answer directly.' : ''} Never invent data. Be short, concrete, friendly. If something you need is unclear or missing, reply with exactly one line: ASK <one short question>.${role}\n` +
-      (last ? 'Answer now.' : 'If you need other details, reply with exactly ONE line and nothing else: CALL <tool> {json}\nTools: ' + Object.entries(T).filter(([n, t]) => t.g !== 'act' && toolOn(n)).map(([n, t]) => n + t.a + (cfg.sysoff ? ' = ' + String(t.d || '').slice(0, 90) : '')).join(cfg.sysoff ? '\n' : ' | ')) +
+      (last ? 'Answer now.' : 'If you need other details, reply with exactly two lines and nothing else: line 1  CALL <tool> {json}  line 2  WHY <max 12 words: why this tool answers the question>\nTools: ' + Object.entries(T).filter(([n, t]) => t.g !== 'act' && toolOn(n)).map(([n, t]) => n + t.a + (cfg.sysoff ? ' = ' + String(t.d || '').slice(0, 90) : '')).join(cfg.sysoff ? '\n' : ' | ')) +
       `\nHOW TO CALL: write ONE line exactly like  CALL <tool name> {"key":"value"}  using only the tool names above; dates as YYYY-MM-DD; read the result, then call again or answer. Never guess a tool name or a value.\n` + aiRules(K.ek || null, cfg.sysoff || BRAIN.tier() === 'mid') + `\nTOOL RESULTS:\n` + res.map(x => `[${x.n}] ${x.t}`).join('\n').slice(0, budget);
     const extra = []; let out = '', sys = '';
     const RMAX = BRAIN.prof().rounds;
     for (let round = 0; round < RMAX; round++) {
       sys = sysFor(round === RMAX - 1);
-      const r = await streamAI(() => [{ role: 'system', content: redact(sys) }, ...hist, { role: 'user', content: `${cq}\n(${M.hint})` }, ...extra], { tokens: M.tokens, temp: Math.min(M.temp, .3), label: M.name + ' · data' + (round ? ' · step ' + (round + 1) : ''), think: cfg.think && !round });
+      const r = await streamAI(() => [{ role: 'system', content: redact(sys) }, ...hist, { role: 'user', content: `${cq}\n(${M.hint})` }, ...extra], { tokens: M.tokens, temp: Math.min(M.temp, .3), label: M.name + ' · data' + (round ? ' · step ' + (round + 1) : ''), think: cfg.think });
       if (!r || r.error || !r.out) { card.finish('Stopped'); return; }
       const am = round < RMAX - 1 && /^\s*ASK\s+([\s\S]{3,240})/i.exec(r.out);
       if (am) { r.d.remove(); card.finish('Needs one detail from you'); const qn = am[1].trim().split('\n')[0]; say('❓ ' + qn, 'ai'); pushChat(cq, qn); return; }
       const m = round < RMAX - 1 && /^\s*CALL\s+(\w+)\s*(\{[\s\S]*?\})?/i.exec(r.out);
       if (m) {
-        const a = parseJSONLoose(m[2] || '') || {}, nm = m[1].toLowerCase(), st = card.step('AI asked for ' + lbl(nm, a)); r.d.remove();
+        const a = parseJSONLoose(m[2] || '') || {}, nm = m[1].toLowerCase(), why = ((/\n\s*WHY[:\s]+(.+)/i.exec(r.out) || [])[1] || '').trim().slice(0, 200);
+        const tx = (r.d.querySelector('.llai-think > div') || {}).textContent || '';            // the model's own thinking text for this move (when Think is on)
+        card.step('\ud83e\udde0 ' + aiName() + ' · round ' + (round + 1) + ' \u2192 ' + nm + (why ? ': ' + why.slice(0, 60) : '')).ok(
+          'Chosen tool: ' + nm + ' ' + JSON.stringify(a) + '\nWhy: ' + (why || '(the model gave no reason; the tool does: ' + String((T[nm] || {}).d || 'unknown').slice(0, 120) + ')') + (tx ? '\n\nThinking (~' + Math.ceil(tx.length / 4) + ' tokens):\n' + tx : '\n\n(turn \ud83e\udde0 Think on to also see its thinking text and tokens)'));
+        const st = card.step('AI asked for ' + lbl(nm, a)); r.d.remove();
         const t = await run(nm, a); st.ok(t); res.push({ n: nm, a, t });
         extra.push({ role: 'assistant', content: `CALL ${nm} ${m[2] || '{}'}` }, { role: 'user', content: `RESULT of ${nm}:\n${t.slice(0, budget)}\nNow answer: ${cq}` }); continue;
       }
