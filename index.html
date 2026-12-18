@@ -17182,7 +17182,16 @@ function ui() {
    <label>Gemini API key <input id="llAiGKey" type="password" placeholder="AIza..." autocomplete="off"></label>
    <label>Gemini model name <input type="text" id="llAiGModel" placeholder="gemini-3.8-flash"></label>
    <label>Gemini thinking effort (used when 🧠 Think is on) <select id="llAiGThink"><option value="low">Low (fast)</option><option value="medium">Medium</option><option value="high">High (slow, deepest)</option><option value="dynamic">Auto (model decides)</option></select></label>
-   <label><input type="checkbox" id="llAiShowThink"> Show the thinking in chat (Gemini and Gemma 4 E2B)</label>
+   <label><input type="checkbox" id="llAiShowThink"> Show the thinking in chat (Qwen3, LFM2.5, Granite, Gemma 4 E2B, Gemini): a collapsible 🧠 bubble above the answer</label>
+   <div class="llai-samp"><b>🎛️ Sampling</b> for <b id="llAiSampFor">this model</b>
+    <small id="llAiSampOff"></small>
+    <label>Temperature (0 to 2) <input id="llAiTemp" type="number" inputmode="decimal" step="0.05" min="0" max="2"></label>
+    <label>Top-K (0 = off, max 200) <input id="llAiTopK" type="number" inputmode="numeric" step="1" min="0" max="200"></label>
+    <label>Top-P (0.05 to 1, 1 = off) <input id="llAiTopP" type="number" inputmode="decimal" step="0.05" min="0.05" max="1"></label>
+    <label>Repeat penalty (1 = off, max 2) <input id="llAiRep" type="number" inputmode="decimal" step="0.05" min="1" max="2"></label>
+    <small>Blank = the model's official value (shown in grey). Changes are saved per model and apply to the next answer; the WebGPU .task model applies them when it reloads.</small>
+    <button id="llAiSampReset" class="llai-b" type="button">Reset this model to official</button>
+    <button id="llAiSampResetAll" class="llai-b" type="button">Reset all models</button></div>
    <label>Output format <select id="llAiFmt"><option value="auto">Auto (lines for Gemma 3 270M, JSON for LFM2.5 / Qwen3 GGUF, Gemma 4 E2B / Gemini)</option><option value="lines">Lines (best for small models)</option><option value="json">JSON (larger models)</option></select></label>
    <label>Phone server URL (OlliteRT: http://127.0.0.1:8000 · llama.cpp: http://127.0.0.1:8080) <input type="text" id="llAiSrv" placeholder="http://127.0.0.1:8080"></label>
    <label>Custom model URL (optional) <input type="text" id="llAiUrl" placeholder="leave empty to use the default"></label>
@@ -17201,7 +17210,20 @@ function ui() {
   bind('llAiOn', 'on', paint); bind('llAiSpeak', 'speak'); bind('llAiConf', 'confirm');
   bind('llAiSteps', 'steps', paintQ); bind('llAiAgentView', 'agentview', paintQ); bind('llAiSkillsOn', 'useskills', paintQ); bind('llAiInstr', 'instr', paintQ); bind('llAiMem', 'mem', paintQ); bind('llAiSysOff', 'sysoff', () => setSysOff(cfg.sysoff)); bind('llAiBat', 'bat', paintQ); bind('llAiBatSec', 'batsec', paintQ); bind('llAiBatLow', 'batlow', paintQ);
   bind('llAiHands', 'hands'); bind('llAiLang', 'lang'); bind('llAiEng', 'eng2', unload); bind('llAiUrl', 'curl'); bind('llAiSrv', 'surl', unload); bind('llAiTok', 'tok'); bind('llAiGKey', 'gkey'); bind('llAiGModel', 'gmodel'); bind('llAiFmt', 'fmt');
-  bind('llAiGThink', 'gthink'); bind('llAiShowThink', 'showthink'); bind('llAiVis', 'vis', unload); bind('llAiAud', 'aud', unload); bind('llAiMtp', 'mtp', unload); bind('llAiVF', 'vframes');
+  bind('llAiGThink', 'gthink'); bind('llAiShowThink', 'showthink');
+  /* sampling: official values per model (llai-engine.js), your changes are saved per model */
+  { const IDS = [['llAiTemp', 'temp'], ['llAiTopK', 'k'], ['llAiTopP', 'p'], ['llAiRep', 'rp']], S_ = () => window.LLAI && LLAI.sampling;
+    const sid = () => { try { return (window.LLAI && LLAI.activeId) || (cfg.eng2 && cfg.eng2 !== 'auto' ? cfg.eng2 : null) || localStorage.getItem('llai_last') || 'cpu'; } catch (x) { return 'cpu'; } };
+    const f = v => v == null ? '' : String(+(+v).toFixed(2));
+    const paintSamp = force => { const S = S_(); if (!S || !$('llAiTemp')) return; const id = sid(), M = LLAI.MODELS[id] || {}, o = S.official(id, false), t = S.official(id, true), u = S.get(id);
+      $('llAiSampFor').textContent = M.label || id;
+      $('llAiSampOff').textContent = 'Official: temp ' + f(o.temp) + ' · top-k ' + o.k + ' · top-p ' + f(o.p) + ' · repeat ' + f(o.rp) + (t.temp !== o.temp || t.p !== o.p ? '  (thinking: temp ' + f(t.temp) + ' · top-p ' + f(t.p) + ')' : '');
+      IDS.forEach(([el, k]) => { const e = $(el); if (!force && document.activeElement === e) return; e.value = u[k] == null ? '' : f(u[k]); e.placeholder = f(o[k]); }); };
+    const save = () => { const S = S_(); if (!S) return; const v = {}; IDS.forEach(([el, k]) => { v[k] = $(el).value.trim(); }); S.set(sid(), v); paintSamp(true); };
+    IDS.forEach(([el]) => { $(el).onchange = save; });
+    $('llAiSampReset').onclick = () => { const S = S_(); if (!S) return; S.reset(sid()); paintSamp(true); say('Sampling reset to the official values for this model.', 'sys'); };
+    $('llAiSampResetAll').onclick = () => { const S = S_(); if (!S) return; S.resetAll(); paintSamp(true); say('Sampling reset to official values for all models.', 'sys'); };
+    $('llAiEng').addEventListener('change', () => paintSamp(true)); paintSamp(true); setInterval(paintSamp, 2500); } bind('llAiVis', 'vis', unload); bind('llAiAud', 'aud', unload); bind('llAiMtp', 'mtp', unload); bind('llAiVF', 'vframes');
   $('llAiProv').value = cfg.prov;
   $('llAiProv').onchange = async () => { const v = $('llAiProv').value;
     if (v === 'gemini') { if (!cfg.gkey) { $('llAiProv').value = 'local'; return say('Paste your Gemini API key (Google AI Studio) in the field below first, then pick Gemini API again.', 'sys'); }

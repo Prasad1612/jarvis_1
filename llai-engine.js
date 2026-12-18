@@ -9,7 +9,7 @@
 (() => {
 'use strict';
 const CDN = 'https://cdn.jsdelivr.net/npm/';
-const VER = { mediapipe: '@0.10.30', wllama: '@2.4.0', wllama3: '@3.8.1', litertlm: '@0.20.1' };   // pinned: engine files download once and API changes cannot break the app
+const VER = { mediapipe: '@0.10.30', wllama: '@2.4.0', wllama3: '@3.13.0', wllama3b: '@3.8.1', litertlm: '@0.20.1' };   // pinned: engine files download once and API changes cannot break the app
 const MODELS = {
   cpu: { engine: 'wllama', tier: 'tiny', label: 'Gemma 3 270M · CPU', file: 'll-model.gguf', ext: 'gguf', mb: 278,
          url: 'https://huggingface.co/unsloth/gemma-3-270m-it-GGUF/resolve/main/gemma-3-270m-it-Q8_0.gguf' },
@@ -18,23 +18,23 @@ const MODELS = {
   lrt: { engine: 'litertlm', tier: 'tiny', label: 'Gemma 3 270M · LiteRT-LM (experimental)', file: 'll-model-270m.litertlm', ext: 'litertlm', mb: 304,
          url: 'https://huggingface.co/litert-community/gemma-3-270m-it/resolve/main/gemma3-270m-it-q8.litertlm' },   // gated: needs token or file import
   /* Under 500 MB, better at agent tasks than 270M. sys = has a real system role; json = fmt 'auto' asks these for JSON */
-  lfm: { engine: 'wllama3', tier: 'small', fam: 'lfm', sys: true, json: true, label: 'LFM2.5 350M · CPU (GGUF)', file: 'll-model-lfm.gguf', ext: 'gguf', mb: 229,
+  lfm: { engine: 'wllama3', tier: 'small', fam: 'lfm', think: 'prompt', tools: 'native', nocache: true, sys: true, json: true, label: 'LFM2.5 350M · CPU (GGUF)', file: 'll-model-lfm.gguf', ext: 'gguf', mb: 229,
          url: 'https://huggingface.co/LiquidAI/LFM2.5-350M-GGUF/resolve/main/LFM2.5-350M-Q4_K_M.gguf' },
-  qwen: { engine: 'wllama3', tier: 'small', fam: 'qwen3', think: 'native', sys: true, json: true, label: 'Qwen3 0.6B · CPU (GGUF)', file: 'll-model-qwen.gguf', ext: 'gguf', mb: 397,
+  qwen: { engine: 'wllama3', tier: 'small', fam: 'qwen3', think: 'native', tools: 'native', sys: true, json: true, label: 'Qwen3 0.6B · CPU (GGUF)', file: 'll-model-qwen.gguf', ext: 'gguf', mb: 397,
          url: 'https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf' },
   qwenl: { engine: 'litertlm', tier: 'small', fam: 'qwen3', think: 'native', sys: true, label: 'Qwen3 0.6B · LiteRT-LM WebGPU (experimental)', file: 'll-model-qwen.litertlm', ext: 'litertlm', mb: 614,
          url: 'https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm' },
   /* family (fam) decides the chat format and the thinking markers; think: 'native' = the chat template has an on/off switch (Qwen3, Qwen3.5), 'prompt' = asked with a tag prompt */
-  q25: { engine: 'wllama3', tier: 'small', fam: 'qwen25', sys: true, json: true, label: 'Qwen2.5 0.5B · CPU (GGUF)', file: 'll-model-qwen25.gguf', ext: 'gguf', mb: 491,
+  q25: { engine: 'wllama3', tier: 'small', fam: 'qwen25', tools: 'native', sys: true, json: true, label: 'Qwen2.5 0.5B · CPU (GGUF)', file: 'll-model-qwen25.gguf', ext: 'gguf', mb: 491,
          url: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf' },
   q25t: { engine: 'mediapipe', tier: 'small', fam: 'qwen25', sys: true, label: 'Qwen2.5 0.5B · WebGPU .task (experimental)', file: 'll-model-qwen25.task', ext: 'task', mb: 547,
          url: 'https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct/resolve/main/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task' },
-  q35: { engine: 'wllama3', tier: 'small', fam: 'qwen35', think: 'native', sys: true, json: true, label: 'Qwen3.5 0.8B · CPU (GGUF)', file: 'll-model-qwen35.gguf', ext: 'gguf', mb: 533,
+  q35: { engine: 'wllama3', tier: 'small', fam: 'qwen35', think: 'native', tools: 'native', sys: true, json: true, label: 'Qwen3.5 0.8B · CPU (GGUF)', file: 'll-model-qwen35.gguf', ext: 'gguf', mb: 533,
          url: 'https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf' },
   q35l: { engine: 'litertlm', tier: 'small', fam: 'qwen35', think: 'native', sys: true, label: 'Qwen3.5 0.8B · LiteRT-LM (import a file)', file: 'll-model-qwen35.litertlm', ext: 'litertlm', mb: 800, url: '' },
-  gran: { engine: 'wllama3', tier: 'small', fam: 'granite', think: 'prompt', sys: true, json: true, label: 'Granite 4.0 H 350M · CPU (GGUF)', file: 'll-model-granite.gguf', ext: 'gguf', mb: 240,
+  gran: { engine: 'wllama3', tier: 'small', fam: 'granite', think: 'prompt', tools: 'native', nocache: true, sys: true, json: true, label: 'Granite 4.0 H 350M · CPU (GGUF)', file: 'll-model-granite.gguf', ext: 'gguf', mb: 240,
          url: 'https://huggingface.co/unsloth/granite-4.0-h-350m-GGUF/resolve/main/granite-4.0-h-350m-Q4_K_M.gguf' },
-  granl: { engine: 'litertlm', tier: 'small', fam: 'granite', think: 'prompt', sys: true, label: 'Granite 4.0 H 350M · LiteRT-LM (experimental)', file: 'll-model-granite.litertlm', ext: 'litertlm', mb: 481,
+  granl: { engine: 'litertlm', tier: 'small', fam: 'granite', think: 'prompt', sys: true, label: 'Granite 4.0 H 350M · LiteRT-LM (experimental, untested)', file: 'll-model-granite.litertlm', ext: 'litertlm', mb: 481,
          url: 'https://huggingface.co/litert-community/granite-4.0-h-350m/resolve/main/granite-4.0-h-350m_int8_gpu.litertlm' },
   lfml: { engine: 'litertlm', tier: 'small', fam: 'lfm', sys: true, label: 'LFM2.5 350M · LiteRT-LM (import a file)', file: 'll-model-lfm.litertlm', ext: 'litertlm', mb: 400, url: '' },
   e2bg: { engine: 'wllama3', label: 'Gemma 4 E2B · CPU (GGUF)', file: 'll-model-e2b.gguf', ext: 'gguf', mb: 3200, rich: true, url: '' },   // import a Gemma 4 E2B .gguf (Q4_K_M ~3.2 GB); wllama 3.x knows the gemma4 architecture
@@ -43,11 +43,13 @@ const MODELS = {
          url: 'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it-web.litertlm' }
 };
 const CACHE = 'll-llai-models', BAD_DAYS = 14;
+/* wllama 3.x needs WebAssembly Memory64 (Chrome/Edge/Firefox recent; not Safari) */
+const MEM64 = (() => { try { return WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 4, 1])); } catch { return false; } })();
 const ls = { get: k => { try { return localStorage.getItem('llai_' + k); } catch { return null; } },
              set: (k, v) => { try { localStorage.setItem('llai_' + k, v); } catch {} },
              del: k => { try { localStorage.removeItem('llai_' + k); } catch {} } };
 const H = { status: () => {}, progress: () => {} };
-if (ls.get('fix') !== 'f32-1') { for (const id in MODELS) { ls.del('bad2_' + id); ls.del('ok2_' + id); } ls.set('fix', 'f32-1'); }   // engines flagged as failed before the float32 fix get a fresh chance
+if (ls.get('fix') !== 'cpu-2') { for (const id in MODELS) { ls.del('bad2_' + id); ls.del('ok2_' + id); ls.del('safe_' + id); ls.del('crash_' + id); } ls.set('fix', 'cpu-2'); }   // one-time reset: earlier failures were caused by wllama 3 offloading to WebGPU   // engines flagged as failed before the float32 fix get a fresh chance
 /* Performance profile (Settings): light = coolest / least battery, balanced = default, fast = most CPU.
    Threads beyond 4 barely speed up a 0.3 to 0.8B model but heat a phone, so even 'fast' is capped. */
 const perfName = () => { const p = ls.get('perf'); return p === 'light' || p === 'fast' ? p : 'balanced'; };
@@ -57,6 +59,24 @@ function perf(mobile, cores) {
   if (p === 'fast') return { threads: mobile ? Math.min(4, Math.max(2, half)) : Math.max(2, Math.min(8, cores - 2)), batch: mobile ? 128 : 512, ctxCap: 8192, extraThink: 600, name: p };
   return { threads: mobile ? Math.min(3, half) : Math.max(2, Math.min(4, half)), batch: mobile ? 128 : 256, ctxCap: mobile ? 2048 : 4096, extraThink: mobile ? 300 : 600, name: p };
 }
+/* ───── Sampling: official recommendation per model, optional per-model overrides from Settings ─────
+   Sources: Gemma 3 + Gemma 4 model cards (T 1.0, top-k 64, top-p 0.95), LiquidAI LFM2.5-350M card (T 0.1, top-k 50, repeat 1.05),
+   IBM Granite 4.0 docs (T 0, top-k 0, top-p 1), Qwen3 model card (thinking T 0.6 / p 0.95 / k 20, non-thinking T 0.7 / p 0.8 / k 20).
+   top-k 0 and top-p 1 and repeat 1 mean "off". */
+const OFFICIAL = {
+  gemma3: { temp: 1.0, k: 64, p: 0.95, rp: 1.0 },
+  gemma4: { temp: 1.0, k: 64, p: 0.95, rp: 1.0 },
+  lfm:    { temp: 0.1, k: 50, p: 1.0,  rp: 1.05 },
+  granite:{ temp: 0.0, k: 0,  p: 1.0,  rp: 1.0 },
+  qwen3:  { temp: 0.7, k: 20, p: 0.8,  rp: 1.0, think: { temp: 0.6, k: 20, p: 0.95, rp: 1.0 } },
+  qwen35: { temp: 0.7, k: 20, p: 0.8,  rp: 1.0, think: { temp: 1.0, k: 20, p: 0.95, rp: 1.0 } },
+  qwen25: { temp: 0.7, k: 20, p: 0.8,  rp: 1.05 }
+};
+const famOf = id => { const m = MODELS[id] || {}; return m.fam || (id === 'e2b' || id === 'e2bg' || id === 'srv' ? 'gemma4' : 'gemma3'); };
+const official = (id, think) => { const b = OFFICIAL[famOf(id)] || OFFICIAL.gemma3; return { temp: b.temp, k: b.k, p: b.p, rp: b.rp, ...(think && b.think ? b.think : {}) }; };
+const userSamp = id => { try { const o = JSON.parse(ls.get('s_' + id) || 'null') || {}; const ok = (v, lo, hi) => (v == null || v === '' || !isFinite(+v) || +v < lo || +v > hi) ? null : +v;
+  return { temp: ok(o.temp, 0, 2), k: ok(o.k, 0, 200), p: ok(o.p, 0.05, 1), rp: ok(o.rp, 1, 2) }; } catch { return { temp: null, k: null, p: null, rp: null }; } };
+const effective = (id, think) => { const d = official(id, think), u = userSamp(id); return { temp: u.temp ?? d.temp, k: u.k ?? d.k, p: u.p ?? d.p, rp: u.rp ?? d.rp }; };
 const DIRECT = {};   // picked files that could not be copied into app storage: loaded straight from the file instead
 const S = { id: null, h: null, ctx: 1024, loading: null, busy: false, epoch: 0, net: null, gen: null, feat: {}, key: '', stats: null, thought: '' };
 
@@ -193,6 +213,52 @@ const chunkText = ch => { if (!ch) return ''; if (typeof ch === 'string') return
   if (Array.isArray(c)) return c.map(x => (typeof x === 'string' ? x : x && typeof x.text === 'string' ? x.text : '')).join('');
   return typeof c.text === 'string' ? c.text : ''; };
 
+
+/* ───────────── tool calling helpers ─────────────
+   Native path: wllama 3 hands `tools` to the model's own chat template (Qwen / Granite / LFM2.5 formats) and parses the call.
+   Fallback path (any engine): tools are described in the system prompt and the call is parsed from the text. */
+let CALLN = 0;
+function pyVal(v) { v = v.trim(); if (v === 'True') return true; if (v === 'False') return false; if (v === 'None') return null;
+  try { return JSON.parse(v); } catch {} if (/^'.*'$/s.test(v)) return v.slice(1, -1); try { return JSON.parse(v.replace(/'/g, '"')); } catch {} return v; }
+function splitTop(str) { const out = []; let d = 0, q = '', cur = ''; for (let i = 0; i < str.length; i++) { const c = str[i];
+  if (q) { cur += c; if (c === '\\') { cur += str[++i] || ''; } else if (c === q) q = ''; continue; }
+  if (c === '"' || c === "'") { q = c; cur += c; continue; } if ('([{'.includes(c)) d++; if (')]}'.includes(c)) d--;
+  if (c === ',' && d === 0) { out.push(cur); cur = ''; } else cur += c; } if (cur.trim()) out.push(cur); return out; }
+function pyCall(src) {      // LFM2.5 style:  fn(a="x", b=2)
+  const m = /^\s*([A-Za-z_][\w.\-]*)\s*\(([\s\S]*)\)\s*$/.exec(src); if (!m) return null; const args = {};
+  for (const part of splitTop(m[2])) { const i = part.indexOf('='); if (i < 0) continue; args[part.slice(0, i).trim()] = pyVal(part.slice(i + 1)); }
+  return { name: m[1], arguments: args }; }
+function mkCall(name, args) { return { id: 'call_' + (++CALLN), type: 'function', function: { name: String(name), arguments: typeof args === 'string' ? args : JSON.stringify(args || {}) } }; }
+function parseToolCalls(text) {
+  let t = String(text || ''), calls = [];
+  t = t.replace(/<tool_call>\s*([\s\S]*?)\s*(?:<\/tool_call>|$)/g, (all, body) => { try { const j = JSON.parse(body.trim().replace(/^```(?:json)?|```$/g, '')); if (j && j.name) { calls.push(mkCall(j.name, j.arguments || j.parameters || {})); return ''; } } catch {} return all; });
+  t = t.replace(/<\|tool_call_start\|>\s*([\s\S]*?)\s*(?:<\|tool_call_end\|>|$)/g, (all, body) => { const inner = body.trim().replace(/^\[|\]$/g, ''); const got = splitTop(inner).map(pyCall); if (got.length && got.every(Boolean)) { got.forEach(g => calls.push(mkCall(g.name, g.arguments))); return ''; } return all; });
+  if (!calls.length) {   // markers already stripped: bare "[fn(a=1)]" or a bare JSON object
+    const b = /^\s*\[\s*([A-Za-z_][\w.\-]*\([\s\S]*\))\s*\]\s*$/.exec(t); if (b) { const got = splitTop(b[1]).map(pyCall); if (got.length && got.every(Boolean)) { got.forEach(g => calls.push(mkCall(g.name, g.arguments))); t = ''; } }
+    else { const j = /^\s*(\{[\s\S]*\})\s*$/.exec(t); if (j) { try { const o = JSON.parse(j[1]); if (o && o.name && (o.arguments || o.parameters)) { calls.push(mkCall(o.name, o.arguments || o.parameters)); t = ''; } } catch {} } } }
+  return { text: t.trim(), calls };
+}
+function withToolPrompt(messages, tools) {
+  const spec = tools.map(x => JSON.stringify(x.type === 'function' ? x : { type: 'function', function: x })).join('\n');
+  const note = 'You can call functions to help the user. Available functions (JSON schema):\n<tools>\n' + spec + '\n</tools>\nTo call a function, reply with ONLY this and nothing else:\n<tool_call>\n{"name": "<function-name>", "arguments": {<arguments-as-json>}}\n</tool_call>\nIf no function is needed, answer normally.';
+  const out = []; let hasSys = false;
+  for (const x of messages) {
+    if (x.role === 'system' && !hasSys) { hasSys = true; out.push({ role: 'system', content: String(x.content) + '\n\n' + note }); continue; }
+    if (x.role === 'tool') { out.push({ role: 'user', content: '<tool_response>\n' + String(x.content) + '\n</tool_response>' }); continue; }
+    if (x.role === 'assistant' && x.tool_calls && x.tool_calls.length) { out.push({ role: 'assistant', content: (x.content ? String(x.content) + '\n' : '') + x.tool_calls.map(c => '<tool_call>\n' + JSON.stringify({ name: c.function.name, arguments: typeof c.function.arguments === 'string' ? JSON.parse(c.function.arguments || '{}') : c.function.arguments }) + '\n</tool_call>').join('\n') }); continue; }
+    out.push(x);
+  }
+  if (!hasSys) out.unshift({ role: 'system', content: note });
+  return out;
+}
+/* keeps tool_calls / tool messages intact (fit() and fitRich() flatten roles), trims only the oldest turns */
+function fitRaw(messages, ctxTokens, reserve) {
+  const budget = Math.max(1500, Math.floor((ctxTokens - reserve - 300) * 3.2)), len = a => a.reduce((n, x) => n + String(x.content || '').length + (x.tool_calls ? JSON.stringify(x.tool_calls).length : 0) + 30, 0);
+  let sys = messages.filter(x => x.role === 'system'), rest = messages.filter(x => x.role !== 'system');
+  while (rest.length > 1 && len([...sys, ...rest]) > budget) { rest.shift(); while (rest.length > 1 && rest[0].role !== 'user') rest.shift(); }
+  return [...sys, ...rest];
+}
+
 /* ───────────── engine adapters: each returns { ctx, gen(msgs, {onToken,maxTokens}), close() } ───────────── */
 const ADAPT = {
   async mediapipe(src, m, opt) {
@@ -203,7 +269,7 @@ const ADAPT = {
     const phoneGpu = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);      // phone GPUs often overflow in half precision (f16) with Gemma 3 270M -> empty / garbage output, so phones compute in float32
     const known = +ls.get('mpctx') || 0;                                 // remember the biggest window this device accepted, so later loads skip failed tries
     for (const mt of (known ? [known, 1024, 512] : [2048, 1280, 1024, 512])) {
-      try { llm = await mod.LlmInference.createFromOptions(fs, { baseOptions: { modelAssetBuffer: src.stream().getReader() }, maxTokens: mt, temperature: 0.3, topK: 30, ...(phoneGpu ? { forceF32: true } : {}) }); ctx = mt; ls.set('mpctx', mt); break; }
+      try { llm = await mod.LlmInference.createFromOptions(fs, { baseOptions: { modelAssetBuffer: src.stream().getReader() }, maxTokens: mt, temperature: effective(m.id).temp, topK: Math.max(1, effective(m.id).k || 64), ...(phoneGpu ? { forceF32: true } : {}) }); ctx = mt; ls.set('mpctx', mt); break; }
       catch (e) { err = e; ls.del('mpctx'); }
     }
     if (!llm) throw err;
@@ -225,49 +291,70 @@ const ADAPT = {
         let part = '';
         try {
           return await w.createChatCompletion(msgs, { nPredict: o.maxTokens || 160, abortSignal: o.signal, useCache: true,     // useCache: reuse the already-read start of the prompt
-            sampling: { temp: o.temp == null ? 0.3 : o.temp, top_k: 30, top_p: 0.9, penalty_repeat: 1.12 },
+            sampling: (() => { const E = effective(m.id); return { temp: E.temp, top_k: E.k, top_p: E.p, penalty_repeat: E.rp }; })(),
             onNewToken: (token, piece, text) => { part = text; o.onToken && o.onToken(text); } });
         } catch (err) { if (o.signal && o.signal.aborted) return part; throw err; }       // Stop button: keep what was written
       } };
   },
-  async wllama3(src, m, opt) {
-    const base = CDN + '@wllama/wllama' + VER.wllama3 + '/esm/';
-    const mod = await import(base + 'index.js'), { Wllama } = mod;
+  async wllama3(src, m, opt = {}) {
+    if (!MEM64) throw Object.assign(new Error('This browser has no WebAssembly Memory64, which wllama 3.x needs. Update Chrome to 133 or newer, or use a .litertlm model on WebGPU.'), { network: true });
+    let mod = null, base = '', e0 = null;
+    for (const v of [VER.wllama3, VER.wllama3b]) { base = CDN + '@wllama/wllama' + v + '/esm/'; try { mod = await import(base + 'index.js'); break; } catch (e) { e0 = e; } }
+    if (!mod) throw Object.assign(e0 || new Error('Could not load the wllama engine'), { network: true });
+    const { Wllama } = mod;
     let paths = null; try { paths = (await import(base + 'wasm-from-cdn.js')).default; } catch {}
     const w = new Wllama(paths || { default: base + 'wasm/wllama.wasm' });
-    const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent), cores = navigator.hardwareConcurrency || 4, P = perf(mobile, cores), ctx = Math.min(m.tier === 'small' ? (mobile ? 2048 : 4096) : (mobile ? 1536 : 4096), P.ctxCap);
-    /* Phone freeze guard: without JSPI wllama falls back to mmap = copies the WHOLE file (3+ GB) into WASM memory => tab hangs / is killed.
-       With JSPI the file is streamed from disk, so a 3 GB model is fine. Refuse early with a clear message instead of freezing. */
+    const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent), cores = navigator.hardwareConcurrency || 4, P = perf(mobile, cores);
+    const safe = !!(opt._safe || ls.get('safe_' + (m.id || '')) === '1');                 // after a crash: smaller window, smaller batches, 1 thread
+    const ctx = safe ? Math.min(1024, P.ctxCap) : Math.min(m.tier === 'small' ? (mobile ? 2048 : 4096) : (mobile ? 1536 : 4096), P.ctxCap);
+    const batch = safe ? 32 : P.batch, threads = safe ? 1 : (m.tier === 'small' ? P.threads : (mobile ? Math.min(4, Math.max(2, cores >> 1)) : Math.max(2, Math.min(8, cores - 2))));
+    /* wllama 3.1+ offloads EVERY layer to WebGPU unless told otherwise. On phones, and for the hybrid conv / Mamba models (LFM2.5, Granite 4.0 H), that path aborts with "wllama has crashed".
+       These are the "CPU (GGUF)" engines, so GPU offload is off (n_gpu_layers: 0). Desktop users can opt in with localStorage llai_wgpu = 1. */
+    const gpuLayers = (!mobile && !m.hybridNoGpu && !safe && ls.get('wgpu') === '1') ? 999 : 0;
     const jspi = !!(WebAssembly && WebAssembly.Suspending), big = (src.size || 0) > 1.5e9;
-    if (mobile && big && !(opt && opt.forceGguf)) { try { w.exit(); } catch {} throw Object.assign(new Error('Gemma 4 E2B as a .gguf is too heavy for a phone browser (' + (src.size / 1e9).toFixed(1) + ' GB must fit inside a WebAssembly tab and runs on the CPU only, so the tab freezes). Use the "Gemma 4 E2B · WebGPU" (.litertlm, 2.5 GB) engine instead: it runs on the phone GPU like the AI Edge Gallery app does. Needs Chrome on Android 12+ with WebGPU.'), { network: true }); }
-    if (mobile && big && !jspi) { try { w.exit(); } catch {} throw Object.assign(new Error('This browser cannot stream a ' + (src.size / 1e9).toFixed(1) + ' GB model (no WebAssembly JSPI), so loading would freeze the phone. Update Chrome, or turn on chrome://flags "Experimental WebAssembly JSPI", or use a smaller model.'), { network: true }); }
+    if (mobile && big && !(opt && opt.forceGguf)) { try { w.exit(); } catch {} throw Object.assign(new Error('Gemma 4 E2B as a .gguf is too heavy for a phone browser (' + (src.size / 1e9).toFixed(1) + ' GB must fit inside a WebAssembly tab and runs on the CPU only, so the tab freezes). Use the "Gemma 4 E2B · WebGPU" (.litertlm, 2.5 GB) engine instead.'), { network: true }); }
+    if (mobile && big && !jspi) { try { w.exit(); } catch {} throw Object.assign(new Error('This browser cannot stream a ' + (src.size / 1e9).toFixed(1) + ' GB model (no WebAssembly JSPI), so loading would freeze the phone. Update Chrome or use a smaller model.'), { network: true }); }
     const t0 = Date.now(), tick = setInterval(() => H.status('Loading ' + m.label + ' into memory… ' + Math.round((Date.now() - t0) / 1000) + ' s (first load can take 1 to 3 min)'), 1000);
     let dog; const timeout = new Promise((_, rej) => { dog = setTimeout(() => rej(Object.assign(new Error('Model load timed out after 5 min (phone ran out of memory?). Close other apps/tabs, or use a smaller quant.'), { network: true })), 300000); });
     try {
-      await Promise.race([ w.loadModel([src], { n_ctx: ctx, n_batch: P.batch, n_ubatch: P.batch, n_parallel: 1,        // n_parallel 1: default is 4 and costs extra memory
-        n_threads: m.tier === 'small' ? P.threads : (mobile ? Math.min(4, Math.max(2, cores >> 1)) : Math.max(2, Math.min(8, cores - 2))) }), timeout ]);
+      await Promise.race([ w.loadModel([src], { n_ctx: ctx, n_batch: batch, n_ubatch: batch, n_parallel: 1, n_threads: threads, n_gpu_layers: gpuLayers }), timeout ]);
     } catch (e) { try { w.exit(); } catch {} throw e; }
     finally { clearInterval(tick); clearTimeout(dog); }
-    return { ctx, feat: { think: !!m.think }, rich: !!m.rich, close() { try { w.exit(); } catch {} },
+    const fam = m.fam || '';
+    return { ctx, feat: { think: !!m.think, tools: m.tools === 'native' }, rich: !!m.rich, close() { try { w.exit(); } catch {} },
       async gen(msgs, o) {
-        let part = '';
-        const think = !!(o.think && m.think && !o.json), native = think && m.think === 'native', open = think && m.fam === 'qwen35', clean = t => shape(t, { ...o, _open: open }, think, false);
+        let part = '', reason = '';
+        const tools = (o.tools && o.tools.length && m.tools === 'native') ? o.tools : null;
+        const think = !!(o.think && m.think && !o.json && !tools), native = think && m.think === 'native', open = think && fam === 'qwen35', tc = [];
+        const raw = () => (reason ? '<thinking>' + reason + '</thinking>' : '') + part;                       // reasoning_content (if the server split it) is folded back into tags
+        const clean = t => shape(t, { ...o, _open: open && !reason }, think, false);
         if (think && !native) { msgs = msgs.slice(); const l = msgs[msgs.length - 1]; msgs[msgs.length - 1] = { role: l.role, content: l.content + THINK_INSTR }; }
-        const req = { messages: msgs, max_tokens: (o.maxTokens || 256) + (native ? P.extraThink : 0), stream: true,
-          temperature: native ? Math.max(0.6, o.temp == null ? 0.6 : o.temp) : (o.temp == null ? 0.4 : o.temp), top_k: 64, top_p: 0.95, chat_template_kwargs: { enable_thinking: native },
-          ...(m.tier === 'small' && !o.json ? { repeat_penalty: 1.1 } : {}) };          // small models loop; never penalise JSON punctuation
+        const E = effective(m.id, think), plain = !tools && !o.json;       // chat uses the model's official values (or your Settings); the JSON planner and tool calls keep a low, tight temperature
+        const temp = plain ? E.temp : tools ? Math.min(o.temp == null ? 0.2 : o.temp, 0.3) : (o.temp == null ? Math.min(E.temp, 0.4) : o.temp);
+        const req = { messages: msgs, max_tokens: (o.maxTokens || 256) + (native ? P.extraThink : 0), stream: true, temperature: temp, top_k: E.k, top_p: E.p,
+          chat_template_kwargs: { enable_thinking: native },           // the model's OWN template decides how thinking is switched (Qwen3 / Qwen3.5)
+          reasoning_format: 'none',                                    // keep <think>…</think> in the text so shape() can show it in the thinking box
+          ...(m.nocache ? { cache_prompt: false } : {}),               // hybrid (conv / Mamba) state cannot be partly reused
+          ...(!o.json && E.rp > 1 ? { repeat_penalty: E.rp } : {}),
+          ...(tools ? { tools, tool_choice: 'auto', parallel_tool_calls: false } : {}) };
         const run = async r => {
           for await (const ch of await w.createChatCompletion(r)) {
             if (o.signal && o.signal.aborted) break;
-            part += (ch && ch.choices && ch.choices[0] && ch.choices[0].delta && ch.choices[0].delta.content) || '';
-            o.onToken && o.onToken(clean(part));
+            const d = ch && ch.choices && ch.choices[0] && ch.choices[0].delta; if (!d) continue;
+            if (d.reasoning_content) reason += d.reasoning_content;
+            if (d.content) part += d.content;
+            if (d.tool_calls) for (const t of d.tool_calls) { const i = t.index == null ? tc.length : t.index; const c = tc[i] || (tc[i] = { id: '', type: 'function', function: { name: '', arguments: '' } });
+              if (t.id) c.id = t.id; if (t.function) { if (t.function.name) c.function.name += t.function.name; if (t.function.arguments) c.function.arguments += t.function.arguments; } }
+            if (d.content || d.reasoning_content) o.onToken && o.onToken(clean(raw()));
           }
         };
+        S.toolCalls = [];
         try {
           try { await run(o.json ? { ...req, response_format: { type: 'json_object' } } : req); }      // agent steps: the output is forced to be valid JSON
           catch (e) { if (!o.json || part || (o.signal && o.signal.aborted)) throw e; await run(req); }
         } catch (err) { if (!(o.signal && o.signal.aborted)) throw err; }                     // Stop button: keep what was written
-        return shape(part, { ...o, _open: open }, think, true);
+        if (tools) { S.toolCalls = tc.filter(c => c && c.function && c.function.name).map(c => ({ ...c, id: c.id || 'call_' + (++CALLN) })); }
+        return shape(raw(), { ...o, _open: open && !reason }, think, true);
       } };
   },
   async server(src, m, opt) {                // OpenAI-compatible llama-server running natively on the phone (Termux): no browser memory limit, no WASM
@@ -286,7 +373,7 @@ const ADAPT = {
         const think = !!o.think, body = msgs.map(x => ({ role: x.role, content: x.content }));
         if (think) { const l = body[body.length - 1]; body[body.length - 1] = { role: l.role, content: l.content + THINK_INSTR }; }
         const r = await fetch(base + '/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: o.signal,
-          body: JSON.stringify({ ...(modelId ? { model: modelId } : {}), messages: body, max_tokens: o.maxTokens || 512, stream: true, temperature: o.temp == null ? 0.4 : (think ? Math.max(o.temp, 0.5) : o.temp), top_k: 64, top_p: 0.95, chat_template_kwargs: { enable_thinking: false } }) });
+          body: JSON.stringify({ ...(modelId ? { model: modelId } : {}), messages: body, max_tokens: o.maxTokens || 512, stream: true, temperature: (o.json || o.temp != null) && o.temp != null ? o.temp : effective('srv', think).temp, top_k: effective('srv', think).k, top_p: effective('srv', think).p, chat_template_kwargs: { enable_thinking: false } }) });
         if (!r.ok) throw new Error('Phone server error HTTP ' + r.status + ' ' + (await r.text()).slice(0, 160));
         const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '', raw = '';
         const emit = () => {
@@ -365,9 +452,9 @@ const ADAPT = {
         const text = last.content + (think ? (m.think === 'native' ? (qw ? ' /think' : '') : THINK_INSTR) : (qw ? ' /no_think' : ''));
         const clean = t => shape(t, o, think, false);
         const preface = [...sys, ...body.slice(0, -1)].map(x => ({ role: x.role, content: x.content }));
-        const temp = think ? Math.max(o.temp == null ? 0.3 : o.temp, 0.5) : (o.temp == null ? 0.3 : o.temp);
+        const E = effective(m.id, think), temp = (o.json && o.temp != null) ? o.temp : E.temp;
         const sc = { maxOutputTokens: o.maxTokens || 512 };
-        if (ST) sc.samplerParams = temp <= 0 ? { type: ST.GREEDY } : { type: ST.TOP_P, k: 40, p: 0.9, temperature: temp };
+        if (ST) sc.samplerParams = temp <= 0 ? { type: ST.GREEDY } : { type: ST.TOP_P, k: E.k > 0 ? E.k : 1024, p: E.p, temperature: temp };
         let conv; try { conv = await eng.createConversation({ preface: { messages: preface }, sessionConfig: sc }); }
         catch (e) { conv = await eng.createConversation({ preface: { messages: preface } }); }     // sampler knobs are a bonus: never block chatting
         let payload = text;
@@ -425,7 +512,7 @@ async function start(id, opt, explicit, epoch) {
   alive(epoch);
   H.status('Starting ' + m.label + '…');
   if (heavy) ls.set('crash_' + id, '1');                 // if the tab dies while loading, this stays set and the next start explains why
-  let h; try { h = await ADAPT[m.engine](src, m, opt); } finally { if (heavy) ls.del('crash_' + id); }
+  let h; try { h = await ADAPT[m.engine](src, { ...m, id }, opt); } finally { if (heavy) ls.del('crash_' + id); }
   if (epoch !== S.epoch) { try { h.close(); } catch {} alive(epoch); }
   S.h = h; S.id = id; S.ctx = h.ctx; S.feat = h.feat || {}; S.key = featKey(opt); S.stats = null;
   if (ls.get('ok2_' + id) !== '1') {                                   // verify once, then never spend CPU on it again
@@ -458,17 +545,45 @@ async function load(choice = 'auto', opt = {}) {
   S.loading = job;
   try { return await job; } finally { if (S.loading === job) S.loading = null; }
 }
+/* chat(): like generate() but understands tools. Returns { text, tool_calls:[{id,type,function:{name,arguments(JSON string)}}] }.
+   Feed results back as { role:'tool', tool_call_id, content } after pushing { role:'assistant', content:text, tool_calls }. */
+async function chat(messages, o = {}) {
+  const tools = (o.tools || []).map(x => x.type === 'function' ? x : { type: 'function', function: x });
+  if (!tools.length) return { text: await generate(messages, o), tool_calls: [] };
+  if (!S.h) throw new Error('AI engine not loaded');
+  const native = MODELS[S.id].tools === 'native' && MODELS[S.id].engine === 'wllama3';
+  S.toolCalls = [];
+  const text = await generate(native ? messages : withToolPrompt(messages, tools), { ...o, tools: native ? tools : null, think: false });
+  if (native && S.toolCalls.length) return { text, tool_calls: S.toolCalls };
+  const p = parseToolCalls(text);                                   // native parser found nothing (or non-native engine): read the call from the text
+  return { text: p.text, tool_calls: p.calls };
+}
+const CRASH = /crash|reload the module|unreachable|out of memory|memory access|abort/i;
+/* A WebAssembly crash kills the whole engine instance. Reload the same model once (thinking off, shorter answer) and retry; if it crashes again say so clearly. */
 async function generate(messages, o = {}) {
+  try { return await generate1(messages, o); }
+  catch (e) {
+    if (o._retry || !CRASH.test(String(e && e.message)) || !S.crashId) throw e;
+    const id = S.crashId, m = MODELS[id]; S.crashId = null; await close();
+    if (!m || m.full) { throw new Error(fmtErr(e) + ' (the model was unloaded; ask again to reload it)'); }
+    H.status('Engine crashed, reloading ' + m.label + ' in safe mode…');
+    try { await load(id, { _safe: true }); const r = await generate1(messages, { ...o, think: false, maxTokens: Math.min(o.maxTokens || 160, 160), _retry: 1 }); ls.set('safe_' + id, '1'); return r; }
+    catch (e2) { await close(); markBad(id); ls.del('safe_' + id);
+      throw new Error(fmtErr(e2) + ' · ' + m.label + ' crashed twice on this device, so it was unloaded and will not be picked automatically. Try another model (Qwen3 0.6B or LFM2.5 350M GGUF), or the .litertlm version if your phone has WebGPU.'); }
+  }
+}
+async function generate1(messages, o = {}) {
   if (!S.h) throw new Error('AI engine not loaded');
   if (S.busy) throw new Error('Still answering the last question…');
   S.busy = true; S.gen = new AbortController();
   try {
     const rich = !!S.h.rich, base = o.maxTokens || 160;
     const mt = rich ? Math.min(Math.floor(S.ctx / 2), o.think ? Math.min(2048, base * 4 + 1024) : Math.min(1024, base * 4)) : base;     // E2B may write much longer answers than the 270M models
-    const msgs = rich ? fitRich(messages, S.ctx, mt) : MODELS[S.id].sys ? fitRich(messages, S.ctx, mt, true) : fit(messages, S.ctx, mt);
-    return String(await S.h.gen(msgs, { onToken: o.onToken, onThought: o.onThought, think: o.think, media: o.media, json: o.json, maxTokens: mt, temp: o.temp, signal: S.gen.signal }) || '').trim();
+    const hasTools = !!(o.tools && o.tools.length) || messages.some(x => x.role === 'tool' || x.tool_calls);
+    const msgs = hasTools ? fitRaw(messages, S.ctx, mt) : rich ? fitRich(messages, S.ctx, mt) : MODELS[S.id].sys ? fitRich(messages, S.ctx, mt, true) : fit(messages, S.ctx, mt);
+    return String(await S.h.gen(msgs, { onToken: o.onToken, onThought: o.onThought, think: o.think, media: o.media, json: o.json, tools: o.tools, maxTokens: mt, temp: o.temp, signal: S.gen.signal }) || '').trim();
   }
-  catch (e) { throw new Error(fmtErr(e)); }
+  catch (e) { if (CRASH.test(fmtErr(e))) S.crashId = S.id; throw new Error(fmtErr(e)); }
   finally { S.busy = false; }
 }
 /* file name -> family -> engine id. Order matters: Qwen3.5 / Qwen2.5 before Qwen3. */
@@ -521,7 +636,7 @@ async function deleteAll() {
   try { await caches.delete(CACHE); } catch {}
   resetBad();
 }
-function resetBad() { for (const id in MODELS) { ls.del('bad2_' + id); ls.del('ok2_' + id); ls.del('crash_' + id); } }
+function resetBad() { for (const id in MODELS) { ls.del('bad2_' + id); ls.del('ok2_' + id); ls.del('crash_' + id); ls.del('safe_' + id); } }
 function register(id, def) { MODELS[id] = def; }
 
 
@@ -573,7 +688,10 @@ const MEDIA = {
   }
 };
 
-window.LLAI = { MODELS, saved, abort, load, unload, generate, importFile, info, selfTest, deleteAll, resetBad, register, caps, hooks: H,
+const sampling = { official, effective, get: id => userSamp(id),
+  set(id, o) { const c = {}; for (const k of ['temp', 'k', 'p', 'rp']) if (o && o[k] != null && o[k] !== '' && isFinite(+o[k])) c[k] = +o[k]; Object.keys(c).length ? ls.set('s_' + id, JSON.stringify(c)) : ls.del('s_' + id); },
+  reset(id) { ls.del('s_' + id); }, resetAll() { for (const id in MODELS) ls.del('s_' + id); } };
+window.LLAI = { sampling, MODELS, saved, abort, load, unload, generate, chat, parseToolCalls, importFile, info, selfTest, deleteAll, resetBad, register, caps, hooks: H,
   setPerf(v) { ls.set('perf', v); }, get perf() { return perfName(); }, get loaded() { return !!S.h; }, get ctx() { return S.ctx; }, get active() { return S.id ? MODELS[S.id] : null; },
   get activeId() { return S.id; }, get features() { return { ...(S.feat || {}), rich: !!(S.h && S.h.rich) }; }, get thought() { return S.thought; }, media: MEDIA,
   mtpLine() {                                                           // did speculative decoding really run? (counters arrive with the last chunk of a turn)
@@ -582,5 +700,5 @@ window.LLAI = { MODELS, saved, abort, load, unload, generate, importFile, info, 
     const pick = re => { const k = Object.keys(f).find(n => /mtp|specul|draft/i.test(n) && re.test(n)); return k ? f[k] : null; };
     const acc = pick(/accept/i), dr = pick(/draft/i), rd = pick(/round/i), em = pick(/emit/i);
     if (![acc, dr, rd, em].some(v => v > 0)) return '⚡ MTP on (adaptive: not needed this turn)';
-    return '⚡ MTP ' + (acc != null && dr ? acc + '/' + dr + ' drafted tokens accepted' : rd != null ? rd + ' rounds' : (em || acc) + ' tokens'); }, _t: { splitThink, shape, stripSpecial, matchFamily, fit, norm, order, sane, toGemma, fmtErr, isBad, markBad } };
+    return '⚡ MTP ' + (acc != null && dr ? acc + '/' + dr + ' drafted tokens accepted' : rd != null ? rd + ' rounds' : (em || acc) + ' tokens'); }, _t: { parseToolCalls, withToolPrompt, splitThink, shape, stripSpecial, matchFamily, fit, norm, order, sane, toGemma, fmtErr, isBad, markBad } };
 })();
