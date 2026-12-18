@@ -14831,10 +14831,11 @@ function showSaved() {
 const attempt = fn => { try { return fn(); } catch (e) { try { memNote('fail', { act: 'error' }); } catch (e2) {} return '❌ ' + fmtErr(e); } };
 
 /* tap-to-choose buttons (typing yes / no works too). First button = yes, last = no. Nothing happens until one is chosen. */
-function expire() { if (pending) { pending.row.innerHTML = '<i>(expired)</i>'; pending = null; } }
+let multiKeep = false;   // true while several requests run from one message: their approval cards all stay open
+function expire() { if (pending) { pending.d._done = true; pending.row.innerHTML = '<i>(expired)</i>'; pending = null; } }
 function choice(text, opts, src = 'rule', danger = false) {
-  expire(); const d = bubble(text, 'ai', src), row = document.createElement('div'); row.className = 'llai-btns' + (danger ? '' : '');
-  const settle = i => { if (!pending || pending.d !== d) return; pending = null; row.innerHTML = '<i>' + esc(opts[i].label) + '</i>'; try { memChoice(text, opts, i); } catch (e) {} opts[i].fn(); };
+  if (!multiKeep) expire(); const d = bubble(text, 'ai', src), row = document.createElement('div'); row.className = 'llai-btns' + (danger ? '' : '');
+  const settle = i => { if (d._done) return; d._done = true; if (pending && pending.d === d) pending = null; row.innerHTML = '<i>' + esc(opts[i].label) + '</i>'; try { memChoice(text, opts, i); } catch (e) {} opts[i].fn(); };
   opts.forEach((o, i) => { const b = document.createElement('button'); b.textContent = o.label; if (danger && i === 0) b.className = 'danger'; b.onclick = () => settle(i); row.appendChild(b); });
   d.appendChild(row); pending = { d, row, n: opts.length, settle }; $('llAiLog').scrollTop = 1e9; speak(text);
 }
@@ -14913,7 +14914,7 @@ const echoes = (out, ctx) => { const w = String(out).toLowerCase().match(/[a-z0-
   if (w.length < 8) return false; let hit = 0, tot = 0; for (let i = 0; i + 4 <= w.length; i++) { tot++; if (c.includes(' ' + w.slice(i, i + 4).join(' ') + ' ')) hit++; } return tot > 0 && hit / tot > 0.55; };
 const PARROT = /^\s*(APP GUIDE|DATA\b|ALL TABS|You are Life Ledger|Question:|Q:\s)/i;
 async function aiQuotes(text, useAI) {            // draft quotes (Gemma if allowed, built-in bank tops up or replaces), you confirm, then rules save them to Motivation
-  const l = text.toLowerCase(), n = Math.min(10, Math.max(1, +((l.match(/\b(\d{1,2})\b/) || [])[1]) || 3)), cat = qCat(l);
+  const l = text.toLowerCase(), NW = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }, n = Math.min(10, Math.max(1, +((l.match(/\b(\d{1,2})\b/) || [])[1]) || NW[(l.match(/\b(one|two|three|four|five|six|seven|eight|nine|ten)\b/) || [])[1]] || 3)), cat = qCat(l);
   const topic = text.replace(/\b(please|create|make|generate|write|give|add|need|want|get|draft|suggest|me|a|an|the|new|some|in|to|for|on|of|about|and|motivation|motivational|tab|page|quotes?|items?)\b/gi, ' ').replace(/\b\d{1,2}\b/g, ' ').replace(/[.:,]+/g, ' ').replace(/\s+/g, ' ').trim();
   const have = new Set(DB.get('motivationQuotes').map(x => String(x.text).toLowerCase())), example = 'discipline is choosing what you want most over what you want now';
   let items = [];
@@ -14927,9 +14928,19 @@ async function aiQuotes(text, useAI) {            // draft quotes (Gemma if allo
   const bank = (QBANK[cat] || QBANK.mindset).concat(...Object.values(QBANK)).filter(x => !have.has(x.toLowerCase()) && !items.includes(x));
   for (const x of bank) { if (items.length >= n) break; if (!items.includes(x)) items.push(x); }
   if (!items.length) return say('You already have all the quotes I can suggest. Try a different topic.', 'sys');
-  const opts = [{ label: '✅ Save to Motivation', fn: () => say(attempt(() => TOOLS.add_quotes.run({ items, category: cat }))) },
-    useAI ? { label: '🔁 Try again', fn: () => aiQuotes(text, true) } : { label: '🤖 Ask Gemma instead', fn: () => askLoad(() => aiQuotes(text, true), 'Gemma will draft the quotes.') }, { label: '❌ No', fn: () => say('Not saved.', 'sys') }];
-  choice(`Save these ${items.length} ${cat} quote${items.length > 1 ? 's' : ''} to Motivation?` + (useAI && fromAI < items.length ? `\n(Gemma wrote ${fromAI}; the rest come from the built-in list.)` : useAI ? '' : '\n(From the built-in list. Tap "Ask Gemma instead" for AI-written ones.)') + '\n' + items.map((x, i) => `${i + 1}. ${x}`).join('\n'), opts, 'rule');
+  /* ONE approval card per quote (Save / Skip each), plus a header with "Save all" */
+  const cards = [];
+  const mkCard = x => { const d = bubble('\u201c' + x + '\u201d', 'ai', 'rule'), row = document.createElement('div'); row.className = 'llai-btns'; d.appendChild(row);
+    const c = { x, row, state: 0 };
+    c.save = () => { if (c.state) return; try { TOOLS.add_quotes.run({ items: [x], category: cat }); c.state = 1; row.innerHTML = '<i>\u2705 Saved to Motivation</i>'; } catch (e) { row.innerHTML = '<i>\u274c ' + esc(fmtErr(e)) + '</i>'; } };
+    c.skip = () => { if (c.state) return; c.state = 2; row.innerHTML = '<i>\u23ed Skipped</i>'; };
+    [['\u2705 Save', c.save], ['\u274c Skip', c.skip]].forEach(([t, f]) => { const b = document.createElement('button'); b.textContent = t; b.onclick = f; row.appendChild(b); });
+    cards.push(c); return c; };
+  const gone = () => cards.forEach(c => { if (!c.state) { c.state = 2; c.row.innerHTML = '<i>(replaced)</i>'; } });
+  const opts = [{ label: '\u2705 Save all ' + items.length, fn: () => { cards.forEach(c => c.save()); say(`Saved ${cards.filter(c => c.state === 1).length} quote(s) to Motivation. Say "undo" to remove the last one.`); } },
+    useAI ? { label: '\ud83d\udd01 Try again', fn: () => { gone(); aiQuotes(text, true); } } : { label: '\ud83e\udd16 Ask ' + aiName() + ' instead', fn: () => { gone(); askLoad(() => aiQuotes(text, true), aiName() + ' will draft the quotes.'); } }, { label: '\u274c None', fn: () => { cards.forEach(c => c.skip()); say('Nothing saved.', 'sys'); } }];
+  choice(`I drafted ${items.length} ${cat} quote${items.length > 1 ? 's' : ''} for Motivation. Approve each card below, or save them all.` + (useAI && fromAI < items.length ? `\n(${aiName()} wrote ${fromAI}; the rest come from the built-in list.)` : useAI ? '' : '\n(From the built-in list. Tap "Ask ' + aiName() + ' instead" for AI-written ones.)'), opts, 'rule');
+  items.forEach(mkCard);
 }
 async function runAI(q, mode = cfg.mode, noGuide) {
   if (!noGuide && cfg.route !== 'ai') { const ga = guideAnswer(q); if (ga) return say(ga, 'rule'); }   // AI only: the model answers (it still gets the app guide as context)
@@ -16813,13 +16824,37 @@ async function handle(text, opt) {
   if (!opt?.again) userStopped = false;             // a new message from the person starts a fresh request
   reqDepth++; try { return await handle0(text, opt); } finally { reqDepth--; }
 }
+/* ---------- several requests in ONE sentence: "complete task run, add habit eat well, evening task list" ---------- */
+const MV_RX = /\b(?:add|create|make|write|generate|complete|finish|tick|untick|mark|delete|remove|edit|update|change|rename|show|list|tell|give|open|reopen|copy|plan|summari[sz]e|analy[sz]e)\b/i;
+let multiReqId = 0;
+function multiSplit(text) {
+  const t = String(text || '').trim(); if (t.length < 12 || t.length > 700 || /^\//.test(t) || /\?\s*$/.test(t)) return null;
+  const parts = t.split(/\r?\n|;|\s+(?:and\s+then|then|and\s+also|also)\s+|,\s*|\s+&\s+(?=\w)|\s+and\s+(?=(?:add|create|make|write|generate|complete|finish|tick|untick|mark|delete|remove|edit|update|change|rename|show|list|tell|give|open|reopen|copy|plan)\b)/i).map(x => x.trim()).filter(Boolean);
+  if (parts.length < 2 || parts.length > 8) return null;
+  if (!parts.every(x => MV_RX.test(x.split(/\s+/).slice(0, 3).join(' ')))) return null;          // every piece must be a request of its own, otherwise it is a normal list ("add habits eat well, sleep early")
+  if (parts.every(x => /^(?:add|create|new)\s+(?:a\s+)?tasks?\b/i.test(x))) return null;          // plain "add task a; add task b" = the existing bulk-task approval
+  return parts;
+}
+async function runMulti(parts) {
+  const my = ++multiReqId, wait = ms => new Promise(r => setTimeout(r, ms));
+  multiKeep = true;
+  bubble('\ud83e\udde9 I found ' + parts.length + ' requests in your message. I prepare all of them now; each one gets its own approval card and every card stays open, so approve, skip or leave any of them in any order:\n' + parts.map((x, i) => (i + 1) + '. ' + x).join('\n'), 'ai', 'sys');
+  for (let i = 0; i < parts.length; i++) {
+    if (my !== multiReqId) return;                                                                  // you typed something new: the rest is cancelled
+    if (i) bubble('\u25b6 ' + (i + 1) + '/' + parts.length + ': ' + parts[i], 'ai', 'sys');
+    try { await handle(parts[i], { again: true, multi: true }); } catch (e) { say('\u274c ' + fmtErr(e)); }
+    for (let w = 0; w < 1500 && my === multiReqId && (form || busy); w++) await wait(300);   // only wait while the app needs a typed answer (a question form) or the model is still writing; approval cards do NOT block the next request
+  }
+  if (my === multiReqId) bubble('\u2705 All ' + parts.length + ' requests are prepared. Approve the cards above, one by one or in any order. Cards you leave alone change nothing.', 'ai', 'sys');
+  multiKeep = false;
+}
 async function handle0(text, opt) {
   text = String(text == null ? '' : text).trim(); if (!text) return; $('llAiSug') && ($('llAiSug').style.display = 'none');
   if (!cfg.on) { cfg.on = true; SS('on', '1'); $('llAiOn').checked = true; paint(); }
   if (!opt?.again) bubble(text, 'me'); { const fx = (cfg.sysoff || cfg.talk) ? text : fuzzyFix(text); if (fx !== text) { bubble('✏️ Read as: ' + fx, 'ai', 'sys'); text = fx; } } const l = text.toLowerCase().replace(/[.!?]+$/, ''); lastQ = text;
   if (/^(stop|quiet|stop listening)$/.test(l)) { expire(); stopVoice(); if (busy) stopAI(); return void bubble('Stopped.', 'ai', 'sys'); }
   if (cfg.talk && !/^\/\w/.test(text)) return talkChat(text);   // plain text = model; any /command (e.g. /help) still runs as a command
-  if (pending) { if (YES.test(l)) return pending.settle(0); if (NO.test(l)) return pending.settle(pending.n - 1); expire(); }
+  if (pending && !opt?.multi) { if (YES.test(l)) return pending.settle(0); if (NO.test(l)) return pending.settle(pending.n - 1); expire(); }
   if (form && !/^\//.test(text) && agent(text)) return;                                   // a typed answer to a follow-up question (so yes / ok never re-runs the last request)
   { const dq = text.match(/^\/decide\b\s*([\s\S]*)$/i); if (dq && window.LLDM) return void LLDM.open(dq[1].trim()); }
   if (text === '/') return say(HELP);                                                   // lone "/" = show the command list, not an AI question
@@ -16827,6 +16862,7 @@ async function handle0(text, opt) {
   if (!pending && !form && (YES.test(l) || NO.test(l))) return say('👍 Nothing is waiting for a yes / no right now. Tell me what to do, or type "help".', 'sys');          // "do it" with nothing waiting: run my last request
   if (!opt?.again && !YES.test(l) && !NO.test(l) && !/^\//.test(text)) lastReq = text;
   if (roleBlocks(text, l)) return;
+  if (!opt?.multi) { multiReqId++; multiKeep = false; if (!form) { const mp = multiSplit(text); if (mp) return runMulti(mp); } }   // a normal new message cancels an older multi-request run
   { const cm = l.match(/^(?:self ?-?check|check(?: all)?(?: tabs?)?|audit|what do you know(?: about (.+))?)$/) || l.match(/^(?:self ?-?check|check|audit)\s+(?:tab\s+)?([a-z ]{3,24})$/); if (cm) return MCP.selfTest(cm[1] || ''); }
   if (/^\/?(health|gaps?|data ?health|fill gaps|missing( data| fields)?)$/.test(l) || /\b(missing|empty|not (?:filled|updated)|incomplete|gaps?)\b.*\b(fields?|columns?|data|cards?)\b/.test(l)) return void openHealth();
   { const cm2 = l.match(/^\/?(?:colou?rs?|colou?r mode)(?:\s+(on|off))?$/); if (cm2) { const on = cm2[1] ? cm2[1] === 'on' : !llColorsOn(); setLlColors(on); return say(on ? '🎨 Colour look is ON: coloured step headings (MCP tool · AI chat · sample JSON · system) and coloured field values (you · AI · system).' : '🎨 Colour look is OFF: the old plain look.', 'sys'); } }
