@@ -14768,7 +14768,7 @@ const aiName = () => { let n = '', id = ''; try { n = String(modelLabel() || '')
   if (/gemini/i.test(n)) return n.split(/\s*[·(]/)[0].replace(/^Gemini API$/i, 'Gemini').trim() || 'Gemini';
   if (/gemma/i.test(all)) return 'Gemma';
   return !n || /^(auto|model)$/i.test(n) ? 'AI model' : n.split(/\s*[·(]/)[0].trim(); };
-const TAGS = { rule: '⚙️ Rule-based', get ai() { return '🤖 AI generated (' + aiName() + ')'; }, sys: 'ℹ️ System' };
+const TAGS = { get rule() { return cfg.sysoff ? '🧠 AI only · you approve' : '⚙️ Rule-based'; }, get ai() { return '🤖 AI generated (' + aiName() + ')'; }, sys: 'ℹ️ System' };
 /* one place that decides where the chat scrolls while an answer is being written */
 const LLSC = window.LLSC = (() => {
   let live = null;                                   // { d, follow, touched }
@@ -14806,7 +14806,7 @@ const say = (t, src = 'rule', meta) => { const d = bubble(t, 'ai', src); if (src
 const libGet = () => { try { return JSON.parse(LS('saved') || '[]'); } catch (e) { return []; } };
 const libSet = a => { try { SS('saved', JSON.stringify(a.slice(0, 100))); return true; } catch (e) { return false; } };
 const stamp = () => { const n = new Date(); return ymd(n) + '-' + String(n.getHours()).padStart(2, '0') + String(n.getMinutes()).padStart(2, '0'); };
-const SRC_NAME = { get ai() { return 'AI generated (' + aiName() + ') - double-check important numbers'; }, rule: 'Rule-based summary (no AI)', sys: 'System' };
+const SRC_NAME = { get ai() { return 'AI generated (' + aiName() + ') - double-check important numbers'; }, get rule() { return cfg.sysoff ? 'AI only mode: the app only asks you to confirm and saves' : 'Rule-based summary (no AI)'; }, sys: 'System' };
 function mkItem(text, meta) {
   let data = ''; try { data = meta.tab ? tabData(meta.tab).lines : ''; } catch (e) {}
   return { id: Date.now().toString(36), at: new Date().toISOString(), title: String(meta.q || meta.tab || 'Analysis').slice(0, 70), text: redact(text).slice(0, 20000), tab: meta.tab || '', mode: meta.mode || '', src: meta.src || 'ai', q: meta.q || '', data: meta.src === 'ai' ? redact(data).slice(0, 3000) : '' };
@@ -16416,6 +16416,11 @@ const MCP = (() => {
     }
     v.dropped = (v.dropped || []).filter(k => v.fields[k] === undefined);
     const rows = []; const saidIn = x => { const t = text.toLowerCase(), q = String(x).toLowerCase().trim(); return !!q && (t.includes(q) || (!isNaN(+q) && new RegExp('(^|[^\\d.])' + (+q) + '(?![\\d])').test(t))); };
+    if (cfg.sysoff && v.A === 'edit' && v.fields) {                  // 0.6B models invent values (time 08:00, notes = a list of hours, wrong category): in an edit keep ONLY what your words contain
+      Object.keys(v.fields).forEach(k => { if (src[k] === 'sys' || src[k] === 'fix') return; const x = v.fields[k], f = E2.f.find(y => y.k === k);
+        const ok = saidIn(x) || (f && f.t === 'enum' && saidIn(String(x))) || (f && f.t === 'text' && String(x).length > 2 && String(x).toLowerCase().split(/\W+/).filter(w => w.length > 3).some(w => text.toLowerCase().includes(w)) && !/(\d{1,2}\s*(am|pm)\s*-\s*\d)/i.test(String(x)));
+        if (!ok) { delete v.fields[k]; (v.dropped = v.dropped || []).push(k); (v.why = v.why || {})[k] = 'you did not say this, so your saved value stays'; } });
+    }
     // If the model omitted target on edit/delete/copy/complete, recover it from the user message
     if (!v.target && v.A !== 'add') {
       const recovered = inferEditTarget(E2, text, v.fields || {});
