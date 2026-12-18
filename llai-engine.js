@@ -48,12 +48,21 @@ const ls = { get: k => { try { return localStorage.getItem('llai_' + k); } catch
              del: k => { try { localStorage.removeItem('llai_' + k); } catch {} } };
 const H = { status: () => {}, progress: () => {} };
 if (ls.get('fix') !== 'f32-1') { for (const id in MODELS) { ls.del('bad2_' + id); ls.del('ok2_' + id); } ls.set('fix', 'f32-1'); }   // engines flagged as failed before the float32 fix get a fresh chance
+/* Performance profile (Settings): light = coolest / least battery, balanced = default, fast = most CPU.
+   Threads beyond 4 barely speed up a 0.3 to 0.8B model but heat a phone, so even 'fast' is capped. */
+const perfName = () => { const p = ls.get('perf'); return p === 'light' || p === 'fast' ? p : 'balanced'; };
+function perf(mobile, cores) {
+  const p = perfName(), half = Math.max(1, cores >> 1);
+  if (p === 'light') return { threads: mobile ? Math.min(2, half) : Math.min(2, half), batch: mobile ? 64 : 128, ctxCap: mobile ? 1536 : 2048, extraThink: 150, name: p };
+  if (p === 'fast') return { threads: mobile ? Math.min(4, Math.max(2, half)) : Math.max(2, Math.min(8, cores - 2)), batch: mobile ? 128 : 512, ctxCap: 8192, extraThink: 600, name: p };
+  return { threads: mobile ? Math.min(3, half) : Math.max(2, Math.min(4, half)), batch: mobile ? 128 : 256, ctxCap: mobile ? 2048 : 4096, extraThink: mobile ? 300 : 600, name: p };
+}
 const DIRECT = {};   // picked files that could not be copied into app storage: loaded straight from the file instead
 const S = { id: null, h: null, ctx: 1024, loading: null, busy: false, epoch: 0, net: null, gen: null, feat: {}, key: '', stats: null, thought: '' };
 
 /* ───────────── helpers ───────────── */
 function fmtErr(e) {
-  const one = x => (x && x.message) || (x && x.constructor && x.constructor.name !== 'Object' ? x.constructor.name : '') || String(x);
+  const one = x => (typeof x === 'string' && x) || (x && x.message) || (x && typeof x.error === 'string' && x.error) || (x && typeof x.reason === 'string' && x.reason) || (x && x.type && x.type !== 'error' ? String(x.type) : '') || (x && x.constructor && x.constructor.name !== 'Object' ? x.constructor.name : '') || String(x);
   let t = Array.isArray(e) ? [...new Set(e.map(one))].join(', ') : one(e);
   if (/GPU(Internal|Validation|OutOfMemory)?Error/i.test(t) || /WebGPU|GPUDevice|device lost/i.test(t)) t = 'WebGPU driver error on this device (' + t.slice(0, 80) + ')';
   return t || 'unknown error';
@@ -207,9 +216,9 @@ const ADAPT = {
     const base = CDN + '@wllama/wllama' + VER.wllama + '/esm/';
     const { Wllama } = await import(base + 'index.js');
     const w = new Wllama({ 'single-thread/wllama.wasm': base + 'single-thread/wllama.wasm', 'multi-thread/wllama.wasm': base + 'multi-thread/wllama.wasm' });
-    const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent), cores = navigator.hardwareConcurrency || 4, ctx = mobile ? 2048 : 4096;
+    const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent), cores = navigator.hardwareConcurrency || 4, P = perf(mobile, cores), ctx = Math.min(mobile ? 2048 : 4096, P.ctxCap);
     // multi-thread only works when the page is cross-origin isolated (sw.js now enables that); otherwise wllama quietly uses 1 thread
-    await w.loadModel([src], { n_ctx: ctx, n_batch: 512, n_threads: mobile ? Math.min(3, Math.max(1, cores >> 1)) : Math.max(2, Math.min(6, cores - 2)) });
+    await w.loadModel([src], { n_ctx: ctx, n_batch: P.batch, n_threads: P.threads });
     return { ctx, feat: {}, close() { try { w.exit(); } catch {} },
       // wllama 2.x signature is (messages, options) and it returns the text
       async gen(msgs, o) {
@@ -226,7 +235,7 @@ const ADAPT = {
     const mod = await import(base + 'index.js'), { Wllama } = mod;
     let paths = null; try { paths = (await import(base + 'wasm-from-cdn.js')).default; } catch {}
     const w = new Wllama(paths || { default: base + 'wasm/wllama.wasm' });
-    const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent), cores = navigator.hardwareConcurrency || 4, ctx = m.tier === 'small' ? (mobile ? 2048 : 4096) : (mobile ? 1536 : 4096);
+    const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent), cores = navigator.hardwareConcurrency || 4, P = perf(mobile, cores), ctx = Math.min(m.tier === 'small' ? (mobile ? 2048 : 4096) : (mobile ? 1536 : 4096), P.ctxCap);
     /* Phone freeze guard: without JSPI wllama falls back to mmap = copies the WHOLE file (3+ GB) into WASM memory => tab hangs / is killed.
        With JSPI the file is streamed from disk, so a 3 GB model is fine. Refuse early with a clear message instead of freezing. */
     const jspi = !!(WebAssembly && WebAssembly.Suspending), big = (src.size || 0) > 1.5e9;
@@ -235,8 +244,8 @@ const ADAPT = {
     const t0 = Date.now(), tick = setInterval(() => H.status('Loading ' + m.label + ' into memory… ' + Math.round((Date.now() - t0) / 1000) + ' s (first load can take 1 to 3 min)'), 1000);
     let dog; const timeout = new Promise((_, rej) => { dog = setTimeout(() => rej(Object.assign(new Error('Model load timed out after 5 min (phone ran out of memory?). Close other apps/tabs, or use a smaller quant.'), { network: true })), 300000); });
     try {
-      await Promise.race([ w.loadModel([src], { n_ctx: ctx, n_batch: mobile ? 128 : 512, n_ubatch: mobile ? 128 : 512, n_parallel: 1,        // n_parallel 1: default is 4 and costs extra memory
-        n_threads: mobile ? Math.min(4, Math.max(2, cores >> 1)) : Math.max(2, Math.min(8, cores - 2)) }), timeout ]);
+      await Promise.race([ w.loadModel([src], { n_ctx: ctx, n_batch: P.batch, n_ubatch: P.batch, n_parallel: 1,        // n_parallel 1: default is 4 and costs extra memory
+        n_threads: m.tier === 'small' ? P.threads : (mobile ? Math.min(4, Math.max(2, cores >> 1)) : Math.max(2, Math.min(8, cores - 2))) }), timeout ]);
     } catch (e) { try { w.exit(); } catch {} throw e; }
     finally { clearInterval(tick); clearTimeout(dog); }
     return { ctx, feat: { think: !!m.think }, rich: !!m.rich, close() { try { w.exit(); } catch {} },
@@ -244,7 +253,7 @@ const ADAPT = {
         let part = '';
         const think = !!(o.think && m.think && !o.json), native = think && m.think === 'native', open = think && m.fam === 'qwen35', clean = t => shape(t, { ...o, _open: open }, think, false);
         if (think && !native) { msgs = msgs.slice(); const l = msgs[msgs.length - 1]; msgs[msgs.length - 1] = { role: l.role, content: l.content + THINK_INSTR }; }
-        const req = { messages: msgs, max_tokens: (o.maxTokens || 256) + (native ? 600 : 0), stream: true,
+        const req = { messages: msgs, max_tokens: (o.maxTokens || 256) + (native ? P.extraThink : 0), stream: true,
           temperature: native ? Math.max(0.6, o.temp == null ? 0.6 : o.temp) : (o.temp == null ? 0.4 : o.temp), top_k: 64, top_p: 0.95, chat_template_kwargs: { enable_thinking: native },
           ...(m.tier === 'small' && !o.json ? { repeat_penalty: 1.1 } : {}) };          // small models loop; never penalise JSON punctuation
         const run = async r => {
@@ -426,6 +435,7 @@ async function start(id, opt, explicit, epoch) {
     if (!sane(t)) throw new Error('model output was empty or corrupted (' + JSON.stringify(String(t || '').slice(0, 40)) + '). On phones this is usually a GPU precision problem; use Gemma 3 270M \u00b7 CPU (.gguf)');
     ls.set('ok2_' + id, '1');
   }
+  ls.set('last', id);
   H.status('Ready: ' + m.label + featTail());
 }
 async function load(choice = 'auto', opt = {}) {
@@ -437,6 +447,7 @@ async function load(choice = 'auto', opt = {}) {
     const c = await caps(); let plan = choice === 'auto' ? order(c) : [choice]; const errs = [];
     // the WebGPU .task file is gated on Hugging Face: only try it automatically if it can actually be obtained
     if (choice === 'auto' && !opt.token && !await stored(MODELS.gpu.file)) plan = ['cpu'];
+    if (choice === 'auto') { const last = ls.get('last'); if (last && MODELS[last] && !MODELS[last].noFile && !isBad(last) && await stored(MODELS[last].file, true)) plan = [last, ...plan.filter(x => x !== last)]; }      // reuse the model that worked last time: no re-download, no re-testing
     for (const id of plan) {
       if (!MODELS[id]) { errs.push('unknown engine ' + id); continue; }
       try { await start(id, opt, choice !== 'auto', epoch); return id; }
@@ -563,7 +574,7 @@ const MEDIA = {
 };
 
 window.LLAI = { MODELS, saved, abort, load, unload, generate, importFile, info, selfTest, deleteAll, resetBad, register, caps, hooks: H,
-  get loaded() { return !!S.h; }, get ctx() { return S.ctx; }, get active() { return S.id ? MODELS[S.id] : null; },
+  setPerf(v) { ls.set('perf', v); }, get perf() { return perfName(); }, get loaded() { return !!S.h; }, get ctx() { return S.ctx; }, get active() { return S.id ? MODELS[S.id] : null; },
   get activeId() { return S.id; }, get features() { return { ...(S.feat || {}), rich: !!(S.h && S.h.rich) }; }, get thought() { return S.thought; }, media: MEDIA,
   mtpLine() {                                                           // did speculative decoding really run? (counters arrive with the last chunk of a turn)
     if (!S.feat || !S.feat.mtp) return ''; const st = S.stats; if (!st) return '⚡ MTP on';
