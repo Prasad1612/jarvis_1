@@ -15207,10 +15207,23 @@ const PAGE_PATH = { marketplan: 'Market › Market Plan', trading: 'Market › T
 const pagePath = tab => PAGE_PATH[tab] || tabLabel(tab).replace(/\b\w/g, c => c.toUpperCase());
 const entBrief = E => { const req = E.f.filter(f => f.req), opt = E.f.filter(f => !f.req);
   return `📍 Page: ${pagePath(E.tab)}\n✳️ Must fill: ${req.map(f => f.l).join(', ') || '-'}\n➕ Optional: ${opt.map(f => f.l + (f.t === 'enum' ? ' (' + f.o.join('/') + ')' : '')).join(', ') || '-'}`; };
+/* SYSTEM SMART FILL for EVERY tab form: fills only EMPTY optional fields, from (1) the words you typed, (2) your own earlier similar item. Returns [{k, why}] so the card can colour + explain each one. */
+function smartFill(ek, vals, text) {
+  const E3 = ENT[ek], lw = String(text || '').toLowerCase(), title = String(vals[E3.ti] || '').trim(), out = [];
+  const put = (k, val, why) => { const f = E3.f.find(x => x.k === k); if (!f || vals[k] !== undefined || val === undefined || val === null || val === '') return; vals[k] = val; out.push({ k, why: `${f.l}: ${why} \u2192 ${fmtV(f, val)}` }); };
+  const has = k => E3.f.some(f => f.k === k);
+  if (has('priority') && /\b(urgent|asap|important|critical|must|immediately)\b/.test(lw)) put('priority', 'high', 'your words sound urgent');
+  if (has('priority') && /\b(whenever|someday|optional|if time|no rush|later)\b/.test(lw)) put('priority', 'low', 'your words sound relaxed');
+  if (has('time')) { const pm = /\b(morning|afternoon|evening|night)\b/.exec(lw); if (pm) put('time', { morning: '09:00', afternoon: '15:00', evening: '18:00', night: '21:00' }[pm[1]], `you said "${pm[1]}"`); }
+  if (title) { const c = cands(E3, title), norm = x => String(x || '').toLowerCase().replace(/\W+/g, ''), sim = c.find(r => r && norm(r[E3.ti]) === norm(title)) || c[0];
+    if (sim) E3.f.forEach(f => { if (f.k === E3.ti || f.req || f.t === 'date' || /^(notes?|desc|details?|why|reason|review)$/.test(f.k) || sim[f.k] === undefined || sim[f.k] === '' || sim[f.k] === null || typeof sim[f.k] === 'object') return; put(f.k, sim[f.k], `copied from your earlier "${String(eLab(E3, sim)).slice(0, 34)}"${sim.date ? ' (' + sim.date + ')' : ''}`); }); }
+  return out;
+}
 function startAdd(ek, text, preset) {
   if (!preset) planSrc = null;
   const E = ENT[ek], v = extract(E, text, preset); form = { op: 'add', ek, v, stage: 'req', skipped: new Set(), opt: [], auto: [], topic: String(text || '').replace(/\b(create|make|add|new|generate|draft)\b/gi, '').replace(new RegExp('\\b(?:' + E.al + ')\\b', 'ig'), ' ').replace(/\s+/g, ' ').trim(), n: +((String(text).match(/\b(\d{1,2})\b/) || [])[1]) || 0 };
-  if (need().length && DRAFTABLE.has(ek) && form.topic) { if (ek === 'checklist') delete form.v.title; return autoDraft(); }   // the topic becomes a proper title
+  { const sm = {}; try { Object.keys(form.v).forEach(k => { sm[k] = (planSrc && planSrc[k]) || 'you'; }); if (!cfg.sysoff && form.v[E.ti] !== undefined) { const sf = smartFill(ek, form.v, text); sf.forEach(o => { sm[o.k] = 'sys'; }); form.smartNotes = sf.map(o => o.why); } } catch (e) {} form.srcMap = sm; }
+    if (need().length && DRAFTABLE.has(ek) && form.topic) { if (ek === 'checklist') delete form.v.title; return autoDraft(); }   // the topic becomes a proper title
   return nextAsk();
 }
 /* The assistant fills EVERYTHING itself (name, items, details) from the topic and your data, then only asks you to confirm.
@@ -15373,10 +15386,10 @@ const _VS_CSS = '.llai-m .vs-you{color:#4ade80;font-weight:600}.llai-m .vs-ai{co
 if (!document.getElementById('llai-vs')) { const st = document.createElement('style'); st.id = 'llai-vs'; st.textContent = _VS_CSS; document.head.appendChild(st); }
 function paintSrc(E, known) {                          // colour every value of the "Save it now?" card by who wrote it
   try { const ms = $('llAiLog').querySelectorAll('.llai-m.ai'), d = ms[ms.length - 1], b = d && (d.body || d); if (!b || !/\ud83d\udccb/.test(b.textContent)) return;
-    const own = planSrc || {}, auto = (form && form.auto) || [];
+    const own = (form && form.srcMap) || planSrc || {}, auto = (form && form.auto) || [];
     b.innerHTML = b.textContent.split('\n').map(L => { const m = /^\u2022 (.+?): ([\s\S]*)$/.exec(L); if (!m) return esc(L); const f = E.f.find(x => x.l === m[1]), k = f ? f.k : '';
       const sc = own[k] || (form && form.v && form.v[k] !== undefined && !auto.includes(k) ? 'you' : 'sys'); return '\u2022 ' + esc(m[1]) + ': <span class="vs-' + sc + '">' + esc(m[2]) + '</span>'; }).join('<br>')
-      + '<div class="lg2"><span class="vs-you">\u25a0 you said</span><span class="vs-ai">\u25a0 AI filled</span><span class="vs-sys">\u25a0 system filled / default</span></div>'; } catch (e) {} }
+      + '<div class="lg2"><span class="vs-you">\u25a0 you said</span><span class="vs-ai">\u25a0 AI filled</span><span class="vs-sys">\u25a0 system filled / default</span></div>' + (form && form.smartNotes && form.smartNotes.length ? '<div class="lg2" style="display:block">\ud83d\udee0 filled for you:<br>' + form.smartNotes.map(x => '\u2022 ' + esc(x)).join('<br>') + '</div>' : ''); } catch (e) {} }
 const previewText = (E, v) => { setTimeout(() => paintSrc(E, v), 0); return previewText0(E, v); };
 const previewText0 = (E, v) => `📋 ${E.n[0].toUpperCase() + E.n.slice(1)}:\n` + E.f.filter(f => v[f.k] !== undefined && v[f.k] !== '' && v[f.k] !== null).map(f => `• ${f.l}: ${fmtV(f, v[f.k])}`).join('\n');
 function openForm(E) { form = null; try { switchTab(E.tab); const fn = { task: 'openAddTask', goal: 'openAddGoal', habit: 'openAddHabit', money: 'openAddMoney', trade: 'openAddTrade', strategy: 'openAddStrategy', plan: 'openAddMarketPlan', strength: 'openAddSW', rule: 'openAddReminder', learning: 'openAddLearning' }[ENT_KEY(E)];
@@ -16382,17 +16395,7 @@ const MCP = (() => {
       }
     }
     if (!v || !v.ek || v.A === 'chat') v = { A, ek, target: A === 'add' ? '' : body, fields: {}, dropped: [] };   // model unsure: the kind of item and the verb are still YOUR words, so the normal question flow runs
-    /* SYSTEM SMART FILL: the user should not have to type every detail. Use (1) the words they typed, (2) their own earlier similar item, (3) the tab's usual values, and tell them what was filled and why. */
-    if (v.A === 'add' && !cfg.sysoff && v.ek && ENT[v.ek]) { try {
-      const E3 = ENT[v.ek], lw = text.toLowerCase(), title = String(v.fields[E3.ti] || '').trim();
-      const put = (k, val, why) => { const f = E3.f.find(x => x.k === k); if (!f || v.fields[k] !== undefined || val === undefined || val === null || val === '') return; v.fields[k] = val; src[k] = 'sys'; notes.push(`${f.l}: ${why} \u2192 ${fmtV(f, val)}`); };
-      if (E3.f.some(f => f.k === 'priority') && /\b(urgent|asap|important|critical|must|immediately)\b/.test(lw)) put('priority', 'high', 'your words sound urgent');
-      if (E3.f.some(f => f.k === 'priority') && /\b(whenever|someday|optional|if time|no rush|later)\b/.test(lw)) put('priority', 'low', 'your words sound relaxed');
-      if (E3.f.some(f => f.k === 'time')) { const pm = /\b(morning|afternoon|evening|night)\b/.exec(lw); if (pm) put('time', { morning: '09:00', afternoon: '15:00', evening: '18:00', night: '21:00' }[pm[1]], `you said "${pm[1]}"`); }
-      if (title) { const sim = cands(E3, title).find(r => r && String(r[E3.ti] || '').toLowerCase().replace(/\W+/g, '') === title.toLowerCase().replace(/\W+/g, '')) || cands(E3, title)[0];   // your own similar earlier item
-        if (sim) E3.f.forEach(f => { if (f.k === E3.ti || f.req || f.t === 'date' || /^(notes?|desc|details?|why|reason|review)$/.test(f.k) || sim[f.k] === undefined || sim[f.k] === '' || sim[f.k] === null || typeof sim[f.k] === 'object') return; put(f.k, sim[f.k], `copied from your earlier "${String(eLab(E3, sim)).slice(0, 34)}"${sim.date ? ' (' + sim.date + ')' : ''}`); }); }
-      const uv = (() => { try { return usualVals(v.ek); } catch (e) { return ''; } })(); if (uv) notes.push('Your usual values on this tab (used when you leave a field out): ' + uv);
-    } catch (e) {} }
+    if (v.A === 'add' && !cfg.sysoff && v.ek && ENT[v.ek]) { try { smartFill(v.ek, v.fields, text).forEach(o => { src[o.k] = 'sys'; notes.push(o.why); }); const uv = usualVals(v.ek); if (uv) notes.push('Your usual values on this tab (used when you leave a field out): ' + uv); } catch (e) {} }
     const E2 = ENT[v.ek];
     if (v.A === 'add') {                                // system checks the required fields; asks the model once for what is missing
       const miss = E2.f.filter(f => f.req && v.fields[f.k] === undefined);
