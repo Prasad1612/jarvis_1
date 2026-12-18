@@ -17189,6 +17189,8 @@ function ui() {
      <option value="e2b">Gemma 4 E2B · LiteRT-LM (thinking, picture, audio, video, MTP · ~2.5 GB · desktop)</option>
      <option value="srv">Gemma 4 E2B · Phone server (OlliteRT app or llama.cpp · best for phones)</option>
    </select></label>
+   <label>Load on <select id="llAiLoadOn"><option value="auto">Auto (CPU first, WebGPU if CPU fails)</option><option value="cpu">CPU only</option><option value="gpu">GPU (WebGPU) first, CPU if it fails</option></select></label>
+   <div class="llai-info" id="llAiLoadOnInfo">Applies to the GGUF models (Qwen3, LFM2.5, Granite, Qwen2.5, Qwen3.5, Gemma 4 GGUF). Saved per model; takes effect the next time the model loads.</div>
    <div class="llai-info">Gemma 4 E2B switches (a change reloads the model the next time it is used)</div>
    <label><input type="checkbox" id="llAiVis"> 🖼️🎬 Picture + video understanding</label>
    <label><input type="checkbox" id="llAiAud"> 🎧 Audio understanding</label>
@@ -17243,6 +17245,16 @@ function ui() {
     $('llAiSampReset').onclick = () => { const S = S_(); if (!S) return; S.reset(sid()); paintSamp(true); say('Sampling reset to the official values for this model.', 'sys'); };
     $('llAiSampResetAll').onclick = () => { const S = S_(); if (!S) return; S.resetAll(); paintSamp(true); say('Sampling reset to official values for all models.', 'sys'); };
     $('llAiEng').addEventListener('change', () => paintSamp(true)); paintSamp(true); setInterval(paintSamp, 2500); } bind('llAiVis', 'vis', unload); bind('llAiAud', 'aud', unload); bind('llAiMtp', 'mtp', unload); bind('llAiVF', 'vframes');
+  /* Load on: CPU / GPU / Auto, saved per model as llai_wgpu_<id> (only wllama 3 GGUF engines support it) */
+  { const sel = $('llAiLoadOn'), info = $('llAiLoadOnInfo');
+    const cur = () => { try { return (window.LLAI && LLAI.activeId) || (cfg.eng2 && cfg.eng2 !== 'auto' ? cfg.eng2 : null) || localStorage.getItem('llai_last') || 'cpu'; } catch (x) { return 'cpu'; } };
+    const paintLo = () => { if (!window.LLAI || !LLAI.loadOn) return; const id = cur(), M = LLAI.MODELS[id] || {}, ok = M.engine === 'wllama3';
+      sel.disabled = !ok; if (document.activeElement !== sel) sel.value = ok ? LLAI.loadOn.get(id) : 'auto';
+      const be = LLAI.loaded && LLAI.backend ? ' · running on ' + LLAI.backend : '';
+      info.textContent = (ok ? 'For ' + (M.label || id) : (M.label || id) + ' has no CPU/GPU choice (not a wllama GGUF engine)') + be + '. Saved per model, used the next time it loads.'; };
+    sel.onchange = async () => { const id = cur(); if (!LLAI.MODELS[id] || LLAI.MODELS[id].engine !== 'wllama3') return; LLAI.loadOn.set(id, sel.value); paintLo();
+      if (LLAI.loaded && LLAI.activeId === id) { try { await unload(); } catch (x) {} say('Load on ' + sel.options[sel.selectedIndex].text + ' saved. The model reloads on its next use.', 'sys'); } };
+    $('llAiEng').addEventListener('change', paintLo); paintLo(); setInterval(paintLo, 2500); }
   $('llAiProv').value = cfg.prov;
   $('llAiProv').onchange = async () => { const v = $('llAiProv').value;
     if (v === 'gemini') { if (!cfg.gkey) { $('llAiProv').value = 'local'; return say('Paste your Gemini API key (Google AI Studio) in the field below first, then pick Gemini API again.', 'sys'); }

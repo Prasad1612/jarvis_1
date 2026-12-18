@@ -337,25 +337,36 @@ const ADAPT = {
     if (!mod) throw Object.assign(e0 || new Error('Could not load the wllama engine'), { network: true });
     const { Wllama } = mod;
     let paths = null; try { paths = (await import(base + 'wasm-from-cdn.js')).default; } catch {}
-    const w = new Wllama(paths || { default: base + 'wasm/wllama.wasm' });
+    const mk = () => new Wllama(paths || { default: base + 'wasm/wllama.wasm' });
+    let w = mk();
     const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent), cores = navigator.hardwareConcurrency || 4, P = perf(mobile, cores);
     const safe = !!(opt._safe || ls.get('safe_' + (m.id || '')) === '1');                 // after a crash: smaller window, smaller batches, 1 thread
     const ctx = safe ? Math.min(1024, P.ctxCap) : Math.min(m.tier === 'small' ? (mobile ? 2048 : 4096) : (mobile ? 1536 : 4096), P.ctxCap);
     const batch = safe ? 32 : P.batch, threads = safe ? 1 : (m.tier === 'small' ? P.threads : (mobile ? Math.min(4, Math.max(2, cores >> 1)) : Math.max(2, Math.min(8, cores - 2))));
-    /* wllama 3.1+ offloads EVERY layer to WebGPU unless told otherwise. On phones, and for the hybrid conv / Mamba models (LFM2.5, Granite 4.0 H), that path aborts with "wllama has crashed".
-       These are the "CPU (GGUF)" engines, so GPU offload is off (n_gpu_layers: 0). Desktop users can opt in with localStorage llai_wgpu = 1. */
-    const gpuLayers = (!mobile && !m.hybridNoGpu && !safe && ls.get('wgpu') === '1') ? 999 : 0;
+    /* Load on (per model, localStorage llai_wgpu_<id>): 'cpu' | 'gpu' | 'auto' (default).
+       auto = CPU first, and if the CPU load (or the first smoke test, see start()) fails, retry on WebGPU.
+       gpu  = WebGPU first (wllama n_gpu_layers 999), CPU if that fails.  Safe mode (after a crash) is always CPU.
+       Old global switch llai_wgpu = 1 still means 'gpu' for models with no own setting. */
+    const wm = opt._gpu ? 'gpu' : (ls.get('wgpu_' + (m.id || '')) || (ls.get('wgpu') === '1' ? 'gpu' : 'auto'));
+    const gpuOK = !safe && !m.hybridNoGpu && !!navigator.gpu;
+    const tries = !gpuOK || wm === 'cpu' ? [0] : wm === 'gpu' ? [999, 0] : [0, 999];
     const jspi = !!(WebAssembly && WebAssembly.Suspending), big = (src.size || 0) > 1.5e9;
     if (mobile && big && !(opt && opt.forceGguf)) { try { w.exit(); } catch {} throw Object.assign(new Error('Gemma 4 E2B as a .gguf is too heavy for a phone browser (' + (src.size / 1e9).toFixed(1) + ' GB must fit inside a WebAssembly tab and runs on the CPU only, so the tab freezes). Use the "Gemma 4 E2B · WebGPU" (.litertlm, 2.5 GB) engine instead.'), { network: true }); }
     if (mobile && big && !jspi) { try { w.exit(); } catch {} throw Object.assign(new Error('This browser cannot stream a ' + (src.size / 1e9).toFixed(1) + ' GB model (no WebAssembly JSPI), so loading would freeze the phone. Update Chrome or use a smaller model.'), { network: true }); }
-    const t0 = Date.now(), tick = setInterval(() => H.status('Loading ' + m.label + ' into memory… ' + Math.round((Date.now() - t0) / 1000) + ' s (first load can take 1 to 3 min)'), 1000);
-    let dog; const timeout = new Promise((_, rej) => { dog = setTimeout(() => rej(Object.assign(new Error('Model load timed out after 5 min (phone ran out of memory?). Close other apps/tabs, or use a smaller quant.'), { network: true })), 300000); });
+    const t0 = Date.now(); let used = 0, lastErr = null, cur = tries[0];
+    const tick = setInterval(() => H.status('Loading ' + m.label + (cur ? ' on WebGPU' : ' on CPU') + ' into memory… ' + Math.round((Date.now() - t0) / 1000) + ' s (first load can take 1 to 3 min)'), 1000);
     try {
-      await Promise.race([ w.loadModel([src], { n_ctx: ctx, n_batch: batch, n_ubatch: batch, n_parallel: 1, n_threads: threads, n_gpu_layers: gpuLayers }), timeout ]);
-    } catch (e) { try { w.exit(); } catch {} throw e; }
-    finally { clearInterval(tick); clearTimeout(dog); }
+      for (const g of tries) {
+        cur = g; let dog;
+        const timeout = new Promise((_, rej) => { dog = setTimeout(() => rej(Object.assign(new Error('Model load timed out after 5 min (phone ran out of memory?). Close other apps/tabs, or use a smaller quant.'), { network: true })), 300000); });
+        try { await Promise.race([ w.loadModel([src], { n_ctx: ctx, n_batch: batch, n_ubatch: batch, n_parallel: 1, n_threads: threads, n_gpu_layers: g }), timeout ]); used = g; lastErr = null; break; }
+        catch (e) { lastErr = e; try { w.exit(); } catch {} w = mk(); if (g !== tries[tries.length - 1]) H.status(m.label + ' failed on ' + (g ? 'WebGPU' : 'CPU') + ' (' + String(e && e.message || e).slice(0, 60) + '), trying ' + (g ? 'CPU' : 'WebGPU') + '…'); }
+        finally { clearTimeout(dog); }
+      }
+    } finally { clearInterval(tick); }
+    if (lastErr) { try { w.exit(); } catch {} throw lastErr; }
     const fam = m.fam || '';
-    return { ctx, feat: { think: !!m.think, tools: m.tools === 'native' }, rich: !!m.rich, close() { try { w.exit(); } catch {} },
+    return { ctx, feat: { think: !!m.think, tools: m.tools === 'native' }, rich: !!m.rich, backend: used ? 'GPU' : 'CPU', gpuRetry: wm === 'auto' && !used && gpuOK, close() { try { w.exit(); } catch {} },
       async gen(msgs, o) {
         let part = '', reason = '';
         const tools = (o.tools && o.tools.length && m.tools === 'native') ? o.tools : null;
@@ -550,14 +561,21 @@ async function start(id, opt, explicit, epoch) {
   if (epoch !== S.epoch) { try { h.close(); } catch {} alive(epoch); }
   S.h = h; S.id = id; S.ctx = h.ctx; S.feat = h.feat || {}; S.key = featKey(opt); S.stats = null;
   if (ls.get('ok2_' + id) !== '1') {                                   // verify once, then never spend CPU on it again
-    H.status('Testing ' + m.label + '…');
-    const t = await h.gen(fit([{ role: 'user', content: 'Reply with only the word: OK' }], S.ctx), { maxTokens: 12 });
-    alive(epoch);
+    const smoke = async () => { H.status('Testing ' + m.label + (S.h.backend ? ' (' + S.h.backend + ')' : '') + '…'); const t = await S.h.gen(fit([{ role: 'user', content: 'Reply with only the word: OK' }], S.ctx), { maxTokens: 12 }); alive(epoch); return t; };
+    let t = null, err = null;
+    try { t = await smoke(); } catch (e) { if (e && e.message === 'Cancelled') throw e; err = e; }
+    if ((err || !sane(t)) && S.h.gpuRetry) {                           // CPU failed in 'auto' mode: reload the same file on WebGPU
+      H.status(m.label + ' failed on CPU, retrying on WebGPU…'); try { S.h.close(); } catch {} S.h = null;
+      const h2 = await ADAPT[m.engine](src, { ...m, id }, { ...opt, _gpu: true }); alive(epoch);
+      S.h = h2; S.ctx = h2.ctx; S.feat = h2.feat || {}; err = null; t = null;
+      try { t = await smoke(); } catch (e) { if (e && e.message === 'Cancelled') throw e; err = e; }
+    }
+    if (err) throw err;
     if (!sane(t)) throw new Error('model output was empty or corrupted (' + JSON.stringify(String(t || '').slice(0, 40)) + '). On phones this is usually a GPU precision problem; use Gemma 3 270M \u00b7 CPU (.gguf)');
     ls.set('ok2_' + id, '1');
   }
   ls.set('last', id);
-  H.status('Ready: ' + m.label + featTail());
+  H.status('Ready: ' + m.label + (S.h && S.h.backend ? ' · ' + S.h.backend : '') + featTail());
 }
 async function load(choice = 'auto', opt = {}) {
   if (S.h && (choice === 'auto' || choice === S.id) && (!MODELS[S.id].full || featKey(opt) === S.key)) return S.id;      // E2B reloads when image / audio / MTP switches changed
@@ -725,9 +743,11 @@ const MEDIA = {
 const sampling = { official, effective, get: id => userSamp(id),
   set(id, o) { const c = {}; for (const k of ['temp', 'k', 'p', 'rp']) if (o && o[k] != null && o[k] !== '' && isFinite(+o[k])) c[k] = +o[k]; Object.keys(c).length ? ls.set('s_' + id, JSON.stringify(c)) : ls.del('s_' + id); },
   reset(id) { ls.del('s_' + id); }, resetAll() { for (const id in MODELS) ls.del('s_' + id); } };
-window.LLAI = { sampling, MODELS, saved, abort, load, unload, generate, chat, parseToolCalls, importFile, info, selfTest, deleteAll, resetBad, register, caps, hooks: H,
+const loadOn = { get: id => { const v = ls.get('wgpu_' + id); return v === 'cpu' || v === 'gpu' ? v : 'auto'; },
+  set(id, v) { v === 'cpu' || v === 'gpu' ? ls.set('wgpu_' + id, v) : ls.del('wgpu_' + id); ls.del('ok2_' + id); } };      // changing it re-runs the one-time smoke test on the new backend
+window.LLAI = { sampling, loadOn, MODELS, saved, abort, load, unload, generate, chat, parseToolCalls, importFile, info, selfTest, deleteAll, resetBad, register, caps, hooks: H,
   setPerf(v) { ls.set('perf', v); }, get perf() { return perfName(); }, get loaded() { return !!S.h; }, get ctx() { return S.ctx; }, get active() { return S.id ? MODELS[S.id] : null; },
-  get activeId() { return S.id; }, get features() { return { ...(S.feat || {}), rich: !!(S.h && S.h.rich) }; }, get thought() { return S.thought; }, media: MEDIA,
+  get activeId() { return S.id; }, get backend() { return S.h && S.h.backend || ''; }, get features() { return { ...(S.feat || {}), rich: !!(S.h && S.h.rich) }; }, get thought() { return S.thought; }, media: MEDIA,
   mtpLine() {                                                           // did speculative decoding really run? (counters arrive with the last chunk of a turn)
     if (!S.feat || !S.feat.mtp) return ''; const st = S.stats; if (!st) return '⚡ MTP on';
     const f = {}; (function walk(x) { if (!x) return; Object.entries(x.metrics || {}).forEach(([k, v]) => { f[k] = (f[k] || 0) + (Number(v) || 0); }); (x.substats || []).forEach(walk); })(st);
