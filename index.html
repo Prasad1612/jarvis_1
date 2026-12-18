@@ -14759,7 +14759,14 @@ function speak(t) {
   speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t.replace(/[*_#`•📊✅⚠️]/gu, '')); u.lang = cfg.lang; u.onend = next; speechSynthesis.speak(u);
 }
 /* the tag names the model that is really loaded (Gemma 3, Gemma 4, Qwen3, Gemini API ...), never a fixed word */
-const aiName = () => { let n = ''; try { n = String(modelLabel() || '').replace(/^Ready\s*\(|\)$/g, '').trim(); } catch (e) {} return !n || /^(auto|model)$/i.test(n) ? 'AI model' : n; };
+const aiName = () => { let n = '', id = ''; try { n = String(modelLabel() || '').replace(/^Ready\s*\(|\)$/g, '').trim(); id = String((cfg && cfg.eng2) || ''); } catch (e) {}
+  const all = n + ' ' + id, sz = x => (all.match(x) || [])[1];
+  if (/qwen/i.test(all)) return 'Qwen3 ' + (sz(/(\d+(?:\.\d+)?)\s*B\b/i) || '0.6') + 'B';          // short name only: no engine / GPU / "experimental" text
+  if (/gemma\s*-?\s*4|e2b|e4b/i.test(all)) return 'Gemma 4 ' + (/e4b/i.test(all) ? 'E4B' : 'E2B');
+  if (/gemma\s*-?\s*3|270m/i.test(all)) return 'Gemma 3 ' + (sz(/(\d+\s*[MB])\b/i) || '270M').replace(/\s+/g, '');
+  if (/gemini/i.test(n)) return n.split(/\s*[·(]/)[0].replace(/^Gemini API$/i, 'Gemini').trim() || 'Gemini';
+  if (/gemma/i.test(all)) return 'Gemma';
+  return !n || /^(auto|model)$/i.test(n) ? 'AI model' : n.split(/\s*[·(]/)[0].trim(); };
 const TAGS = { rule: '⚙️ Rule-based', get ai() { return '🤖 AI generated (' + aiName() + ')'; }, sys: 'ℹ️ System' };
 /* one place that decides where the chat scrolls while an answer is being written */
 const LLSC = window.LLSC = (() => {
@@ -16097,7 +16104,7 @@ function mcpClassify(raw) {
   return { kind, data, ek, tab };
 }
 /* live "agent activity" card: each step shows ⏳ then ✓ with the tool result inside (tap a step title bar to fold) */
-const stepKind = l => /^(Load form fields|.*sample)/i.test(l) ? 'sample' : /^(Reading |AI asked for |Finding relevant)/.test(l) ? 'mcp' : /^(Gemma|Ask the AI|Asking the AI|Missing .*AI|Small-model)/.test(l) ? 'ai' : 'sys';
+const stepKind = l => /^(Load form fields|.*sample)/i.test(l) ? 'sample' : /^(Reading |AI asked for |Finding relevant)/.test(l) ? 'mcp' : /^(Gemma|Qwen|Gemini|AI model|Ask the AI|Asking the AI|Missing .*AI|Small-model)/.test(l) ? 'ai' : 'sys';
 function agentCard(title) {
   const b = $('llAiLog'), d = document.createElement('details'); d.className = 'llai-agent'; d.open = true; b.querySelector('.llai-welcome')?.remove();
   const near = () => b.scrollHeight - b.scrollTop - b.clientHeight < 160, stick = () => { if (LLSC.busy()) return LLSC.paint(); if (near()) b.scrollTop = b.scrollHeight; };
