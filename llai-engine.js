@@ -346,7 +346,8 @@ const ADAPT = {
     const batch = safe ? 32 : P.batch, threads = safe ? 1 : (m.tier === 'small' ? P.threads : (mobile ? Math.min(4, Math.max(2, cores >> 1)) : Math.max(2, Math.min(8, cores - 2))));
     /* wllama 3.1+ offloads EVERY layer to WebGPU unless told otherwise. On phones, and for the hybrid conv / Mamba models (LFM2.5, Granite 4.0 H), that path aborts with "wllama has crashed".
        These are the "CPU (GGUF)" engines, so GPU offload is off (n_gpu_layers: 0). Desktop users can opt in with localStorage llai_wgpu = 1. */
-    const gpuLayers = 0;                                   // wllama engines are CPU only
+    const gpuPick = ls.get(mobile ? 'gpu_mobile' : 'gpu_desktop');          // "Run .gguf on": separate choice for desktop and phone (Settings). Default CPU. GPU = wllama WebGPU (experimental).
+    const gpuLayers = (gpuPick === 'gpu' && !!navigator.gpu && !m.hybridNoGpu && !safe) ? 999 : 0;
     const jspi = !!(WebAssembly && WebAssembly.Suspending), big = (src.size || 0) > 1.5e9;
     if (mobile && big && !(opt && opt.forceGguf)) { try { w.exit(); } catch {} throw Object.assign(new Error('Gemma 4 E2B as a .gguf is too heavy for a phone browser (' + (src.size / 1e9).toFixed(1) + ' GB must fit inside a WebAssembly tab and runs on the CPU only, so the tab freezes). Use the "Gemma 4 E2B · WebGPU" (.litertlm, 2.5 GB) engine instead.'), { network: true }); }
     if (mobile && big && !jspi) { try { w.exit(); } catch {} throw Object.assign(new Error('This browser cannot stream a ' + (src.size / 1e9).toFixed(1) + ' GB model (no WebAssembly JSPI), so loading would freeze the phone. Update Chrome or use a smaller model.'), { network: true }); }

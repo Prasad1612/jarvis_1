@@ -17190,6 +17190,8 @@ function ui() {
      <option value="e2b">Gemma 4 E2B · LiteRT-LM (thinking, picture, audio, video, MTP · ~2.5 GB · desktop)</option>
      <option value="srv">Gemma 4 E2B · Phone server (OlliteRT app or llama.cpp · best for phones)</option>
    </select></label>
+   <label>.gguf (wllama) runs on · Desktop <select id="llAiGpuD"><option value="cpu">CPU (recommended)</option><option value="gpu">GPU (WebGPU, experimental)</option></select></label>
+   <label>.gguf (wllama) runs on · Phone <select id="llAiGpuM"><option value="cpu">CPU (recommended)</option><option value="gpu">GPU (WebGPU, experimental)</option></select></label>
    <div class="llai-info">Gemma 4 E2B switches (a change reloads the model the next time it is used)</div>
    <label><input type="checkbox" id="llAiVis"> 🖼️🎬 Picture + video understanding</label>
    <label><input type="checkbox" id="llAiAud"> 🎧 Audio understanding</label>
@@ -17244,6 +17246,10 @@ function ui() {
     $('llAiSampReset').onclick = () => { const S = S_(); if (!S) return; S.reset(sid()); paintSamp(true); say('Sampling reset to the official values for this model.', 'sys'); };
     $('llAiSampResetAll').onclick = () => { const S = S_(); if (!S) return; S.resetAll(); paintSamp(true); say('Sampling reset to official values for all models.', 'sys'); };
     $('llAiEng').addEventListener('change', () => paintSamp(true)); paintSamp(true); setInterval(paintSamp, 2500); } bind('llAiVis', 'vis', unload); bind('llAiAud', 'aud', unload); bind('llAiMtp', 'mtp', unload); bind('llAiVF', 'vframes');
+  /* .gguf (wllama) CPU / GPU, chosen separately for desktop and phone; read by llai-engine.js at load time */
+  { const rd = k => { try { return localStorage.getItem('llai_' + k) === 'gpu' ? 'gpu' : 'cpu'; } catch (x) { return 'cpu'; } };
+    [['llAiGpuD', 'gpu_desktop'], ['llAiGpuM', 'gpu_mobile']].forEach(([id, k]) => { const e = $(id); e.value = rd(k);
+      e.onchange = async () => { try { localStorage.setItem('llai_' + k, e.value); } catch (x) {} try { await unload(); } catch (x) {} say('Saved. The .gguf model loads on ' + (e.value === 'gpu' ? 'GPU' : 'CPU') + ' next time (' + (k === 'gpu_mobile' ? 'phone' : 'desktop') + ').', 'sys'); }; }); }
   $('llAiProv').value = cfg.prov;
   $('llAiProv').onchange = async () => { const v = $('llAiProv').value;
     if (v === 'gemini') { if (!cfg.gkey) { $('llAiProv').value = 'local'; return say('Paste your Gemini API key (Google AI Studio) in the field below first, then pick Gemini API again.', 'sys'); }
