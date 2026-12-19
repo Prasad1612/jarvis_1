@@ -17555,7 +17555,12 @@ function ui() {
   $('llAiX').onclick = () => { stopVoice(); box.classList.remove('open'); syncDock(); };
   $('llAiGo').addEventListener('mousedown', ev => ev.preventDefault());   // tapping Send must not steal focus from the text box → mobile keyboard stays open
   const sendNow = () => { const e = $('llAiTxt'); const v = e.value; e.value = ''; e.style.height = 'auto'; sugUpdate(); let hideKb = false; try { hideKb = localStorage.getItem('llai_kbhide') === '1'; } catch (x) {} const keep = () => { try { if (hideKb) e.blur(); else e.focus({ preventScroll: true }); } catch (x) {} }; keep(); if (att.length) sendMedia(v); else handle(v); keep(); setTimeout(keep, 80); };
-  $('llAiGo').onclick = () => { if (!userStopped && (busy || reqDepth > 0 || $('llAiGo').classList.contains('stop'))) return stopAI();   /* ⏹ = stop at once, no question asked */
+  /* ⏹ in AGENT mode (tools / actions running) asks "stop the agent?" first; a plain chat answer or thinking stops at once */
+  let stopAsk = null;
+  const agentRunning = () => reqDepth > 0 && Array.from(document.querySelectorAll('#llAiLog .llai-agent')).some(c => !c.querySelector('summary .dot.ok') && c.querySelector('.st.k-mcp, .st.k-think'));
+  const stopPress = () => { if (!agentRunning()) return stopAI(); if (stopAsk && !stopAsk.d._done) { stopAsk = null; return stopAI(); }   // second ⏹ press = yes
+    choice('⏹ Stop the agent? It is still working with your data.', [{ label: '⏹ Yes, stop', fn: () => { stopAsk = null; stopAI(); } }, { label: '▶ Keep going', fn: () => { stopAsk = null; } }], 'sys', true); stopAsk = pending; };
+  $('llAiGo').onclick = () => { if (!userStopped && (busy || reqDepth > 0 || $('llAiGo').classList.contains('stop'))) return stopPress();   /* plain chat: stop at once; agent: asks first (stopPress) */
     if (busy || reqDepth > 0) { const t0 = Date.now(), go = () => { if ((busy || reqDepth > 0) && Date.now() - t0 < 1500) return setTimeout(go, 100); reqDepth = 0; busy = false; setBusyUI(false); sendNow(); }; return go(); }   /* stopped: let the old request finish, then send */
     sendNow(); };
   $('llAiTxt').oninput = sugUpdate;

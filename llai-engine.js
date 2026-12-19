@@ -301,9 +301,11 @@ const ADAPT = {
     }
     if (!llm) throw err;
     return { ctx, feat: {}, close() { try { llm.close(); } catch {} },
-      gen: (msgs, o) => new Promise((res, rej) => { let out = '';
-        try { const p = llm.generateResponse(m.fam ? toChatML(msgs) : toGemma(msgs), (part, done) => { out += part; o.onToken && o.onToken(m.fam ? shape(out, o, false, false) : out); if (done) res(m.fam ? shape(out, o, false, true) : out); });
-              if (p && typeof p.then === 'function') p.then(() => res(m.fam ? shape(out, o, false, true) : out), rej); } catch (e) { rej(e); } }) };
+      gen: (msgs, o) => new Promise((res0, rej) => { let out = '', fin = false; const res = v => { if (fin) return; fin = true; res0(v); };
+        if (o.signal) { const ab = () => { try { llm.cancelProcessing && llm.cancelProcessing(); } catch {} res(m.fam ? shape(out, o, false, true) : out); };      // Stop button: cancel the running answer at once, keep what was written
+          if (o.signal.aborted) return ab(); o.signal.addEventListener('abort', ab, { once: true }); }
+        try { const p = llm.generateResponse(m.fam ? toChatML(msgs) : toGemma(msgs), (part, done) => { if (fin) return; out += part; o.onToken && o.onToken(m.fam ? shape(out, o, false, false) : out); if (done) res(m.fam ? shape(out, o, false, true) : out); });
+              if (p && typeof p.then === 'function') p.then(() => res(m.fam ? shape(out, o, false, true) : out), e => { if (!fin) rej(e); }); } catch (e) { rej(e); } }) };
   },
   async wllama(src, m, opt) {
     const base = CDN + '@wllama/wllama' + VER.wllama + '/esm/';
@@ -368,7 +370,7 @@ const ADAPT = {
           ...(tools ? { tools, tool_choice: 'auto', parallel_tool_calls: false } : {}) };
         const run = async r => {
           const abortP = new Promise(res => { if (!o.signal) return; if (o.signal.aborted) res('A'); else o.signal.addEventListener('abort', () => res('A'), { once: true }); });      // Stop button: do not wait for the next token
-          const first = await Promise.race([w.createChatCompletion(r), abortP]); if (first === 'A') return;
+          const first = await Promise.race([w.createChatCompletion(r, { abortSignal: o.signal }), abortP]); if (first === 'A') return;
           const it = first[Symbol.asyncIterator]();
           for (;;) {
             const nx = await Promise.race([it.next(), abortP]);
@@ -530,6 +532,7 @@ const ADAPT = {
         S.stats = null;
         const dbg = ls.get('debug') === '1'; let dn = 0;                  // console.log: localStorage.llai_debug = '1' shows what the runtime sends back (to diagnose thinking / tool calls)
         if (dbg) console.log('[LLAI] ' + m.id + ' think=' + think + ' extra_context=' + JSON.stringify(pf.extra_context || null) + ' tools=' + (tools ? tools.length : 0) + ' payload=' + JSON.stringify(payload).slice(0, 200));
+        const cancelNow = () => { try { conv.cancel(); } catch {} }; if (o.signal) { if (o.signal.aborted) cancelNow(); else o.signal.addEventListener('abort', cancelNow, { once: true }); }      // Stop button: cancel now, do not wait for the next chunk
         try {
           for await (const ch of conv.sendMessageStreaming(payload)) {
             if (dbg && dn++ < 8) console.log('[LLAI] chunk', JSON.stringify(ch).slice(0, 400));
@@ -645,12 +648,18 @@ async function generate1(messages, o = {}) {
   if (!S.h) throw new Error('AI engine not loaded');
   if (S.busy) throw new Error('Still answering the last question…');
   S.busy = true; S.gen = new AbortController();
+  if (S.tail) { const t = S.tail; S.tail = null; await Promise.race([t, new Promise(r => setTimeout(r, 8000))]); }   // a stopped answer may still be winding down inside the engine
   try {
     const rich = !!S.h.rich, base = o.maxTokens || 160;
     const mt = rich ? Math.min(Math.floor(S.ctx / 2), o.think ? Math.min(2048, base * 4 + 1024) : Math.min(1024, base * 4)) : base;     // E2B may write much longer answers than the 270M models
     const hasTools = !!(o.tools && o.tools.length) || messages.some(x => x.role === 'tool' || x.tool_calls);
     const msgs = hasTools ? fitRaw(messages, S.ctx, mt) : rich ? fitRich(messages, S.ctx, mt) : MODELS[S.id].sys ? fitRich(messages, S.ctx, mt, true) : fit(messages, S.ctx, mt);
-    return String(await S.h.gen(msgs, { onToken: o.onToken, onThought: o.onThought, think: o.think, media: o.media, json: o.json, tools: o.tools, maxTokens: mt, temp: o.temp, signal: S.gen.signal }) || '').trim();
+    let last = '', lastTh = ''; const sig = S.gen.signal;
+    const genP = S.h.gen(msgs, { onToken: t => { last = t; o.onToken && o.onToken(t); }, onThought: (t, l) => { lastTh = t; o.onThought && o.onThought(t, l); }, think: o.think, media: o.media, json: o.json, tools: o.tools, maxTokens: mt, temp: o.temp, signal: sig });
+    const stopP = new Promise(res => { if (sig.aborted) res('S'); else sig.addEventListener('abort', () => res('S'), { once: true }); });
+    const r = await Promise.race([genP, stopP]);
+    if (r === 'S') { S.tail = genP.catch(() => {}); return String(last || '').trim(); }      // Stop: ready for the next message right away
+    return String(r || '').trim();
   }
   catch (e) { if (CRASH.test(fmtErr(e))) S.crashId = S.id; throw new Error(fmtErr(e)); }
   finally { S.busy = false; }
