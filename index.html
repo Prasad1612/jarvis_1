@@ -14975,20 +14975,48 @@ function guideAnswer(q) {
 const echoes = (out, ctx) => { const w = String(out).toLowerCase().match(/[a-z0-9']+/g) || [], c = ' ' + String(ctx).toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ') + ' ';
   if (w.length < 8) return false; let hit = 0, tot = 0; for (let i = 0; i + 4 <= w.length; i++) { tot++; if (c.includes(' ' + w.slice(i, i + 4).join(' ') + ' ')) hit++; } return tot > 0 && hit / tot > 0.55; };
 const PARROT = /^\s*(APP GUIDE|DATA\b|ALL TABS|You are Life Ledger|Question:|Q:\s)/i;
+const QWORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+function quoteCount(l) {      // "create 3 self-control quotes" -> 3 · "write a quote about risk" -> 1 · "create quotes" -> 3 · a number that belongs to something else ("my 5 habits") is not the count
+  const num = '(\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)', pick = x => /^\d/.test(x) ? +x : QWORDS[x];
+  const m = l.match(new RegExp('\\b' + num + '\\s+(?:[a-z-]+\\s+){0,3}?(?:quotes|mantras|sayings)\\b')) || l.match(new RegExp('\\b' + num + '\\s+(?:[a-z-]+\\s+){0,3}?(?:quote|mantra)\\b'));
+  if (m) return Math.max(1, pick(m[1]));
+  if (/\b(?:a|an|one|single)\s+(?:[a-z-]+\s+){0,3}?(?:quote|mantra)\b/.test(l) && !/\b(?:quotes|mantras)\b/.test(l)) return 1;
+  return 3;
+}
+/* Reads the quotes out of whatever the model wrote: "- x", "* x", "• x", "– x", "1. x", "1) x", plain lines, "quoted" lines, "x — Author". Skips "Here are 3 quotes:" lines. */
+function parseQuoteLines(out, have, example) {
+  const key = x => String(x).toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim(), seen = new Set([...(have || [])].map(key)), res = [], BUL = /^(?:[-–—*•·▪●]+\s*|\(?\d{1,2}[.):]\s*|\d{1,2}\s*[-–—]\s+)/;
+  const intro = /^(?:here(?:'s| is| are)\b|sure\b|okay\b|ok\b|certainly\b|of course\b|these (?:are|quotes)\b|below\b|quotes?\s*[:\-]|note\b|let me know|i hope\b|feel free|example\b|answer\b|response\b|\d{1,2}\s+(?:short\s+|new\s+|original\s+|motivational\s+)*quotes?\b)/i;
+  if (example) seen.add(key(example));
+  String(out || '').replace(/<\/?(?:think|thinking|answer)>/gi, '\n').replace(/([.!?\u201d"])\s+(?=\d{1,2}[.)]\s+\S)/g, '$1\n').split(/\r?\n/).forEach(raw => {
+    let x = raw.replace(/\*\*|__|`/g, '').trim(); if (!x) return;
+    const listy = BUL.test(x); x = x.replace(BUL, '').trim();
+    if (!listy && (intro.test(x) || /:\s*$/.test(x))) return;
+    x = x.replace(/^[\s"“”‘'«]+/, '').replace(/[\s"“”’'»]+$/, '').replace(/([.!?])\s+[—–-]{1,2}\s*[A-Z][\w.' ]{1,30}$/, '$1').replace(/\s+/g, ' ').trim();
+    if (x.length > 170) { const cut = x.slice(0, 170), p = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? ')); x = p > 25 ? cut.slice(0, p + 1) : ''; }
+    const w = x.split(/\s+/).filter(Boolean).length; if (x.length < 12 || w < 3 || w > 32 || /^(?:example|note|author|category|topic)\s*:/i.test(x)) return;
+    const k = key(x); if (!k || seen.has(k)) return; seen.add(k); res.push(x); });
+  return res;
+}
+function userQuotes(text, have) {      // "add 3 quotes: A; B; C" = YOU wrote the quotes: save those, do not invent new ones
+  const m = String(text).match(/^(?:please\s+|pls\s+)?(?:add|save|put|insert)\s+(?:(?:these|my|the|\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+)*(?:motivation(?:al)?\s+|trading\s+|discipline\s+)*(?:quotes?|mantras?)\s*(?:to\s+(?:my\s+)?(?:motivation|quotes)\s*(?:tab|page)?\s*)?[:\-]\s*([\s\S]+)$/i);
+  return m ? parseQuoteLines(m[1].replace(/\s*[;|]\s*/g, '\n'), have, '').filter(x => x.split(/\s+/).length >= 4) : [];
+}
 async function aiQuotes(text, useAI) {            // draft quotes (Gemma if allowed, built-in bank tops up or replaces), you confirm, then rules save them to Motivation
-  const l = text.toLowerCase(), NW = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }, n = Math.min(10, Math.max(1, +((l.match(/\b(\d{1,2})\b/) || [])[1]) || NW[(l.match(/\b(one|two|three|four|five|six|seven|eight|nine|ten)\b/) || [])[1]] || 3)), cat = qCat(l);
+  const l = text.toLowerCase(), asked = quoteCount(l), n = Math.min(10, asked), cat = qCat(l);
   const topic = text.replace(/\b(please|create|make|generate|write|give|add|need|want|get|draft|suggest|me|a|an|the|new|some|in|to|for|on|of|about|and|motivation|motivational|tab|page|quotes?|items?)\b/gi, ' ').replace(/\b\d{1,2}\b/g, ' ').replace(/[.:,]+/g, ' ').replace(/\s+/g, ' ').trim();
   const have = new Set(DB.get('motivationQuotes').map(x => String(x.text).toLowerCase())), example = 'discipline is choosing what you want most over what you want now';
-  let items = [];
-  if (useAI) {
-    const r = await streamAI(() => [{ role: 'user', content: `Write ${n} short original motivational quotes about ${topic || cat}.\nOne quote per line, each starting with "- ". Maximum 15 words each. No author, no numbering.\nExample:\n- Discipline is choosing what you want most over what you want now.` }], { tokens: 50 + n * 34, temp: .6, label: 'Quote draft' });
-    if (!r || r.error) return;
-    items = (r.out || '').split('\n').filter(x => /^\s*(?:[-*•]|\d+[.)])\s+/.test(x)).map(x => x.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').replace(/\*\*/g, '').replace(/^["“]|["”]$/g, '').trim())
-      .filter(x => x.length >= 12 && x.length <= 140 && x.toLowerCase().replace(/[^a-z ]/g, '') !== example && !have.has(x.toLowerCase()));
+  let items = [], own = false;
+  try { items = userQuotes(text, have).slice(0, 10); own = items.length > 0; } catch (e) {}
+  if (!own && useAI) {
+    const ask = (k, avoid) => streamAI(() => [{ role: 'user', content: `Write ${k} short original motivational quotes about ${topic || cat}.\nOne quote per line, each starting with "- ". Maximum 15 words each. No author, no numbering.` + (avoid.length ? `\nDo not repeat: ${avoid.slice(0, 3).map(x => '"' + x.slice(0, 50) + '"').join(', ')}.` : '') + `\nExample:\n- Discipline is choosing what you want most over what you want now.` }], { tokens: 60 + k * 45, temp: .6, label: 'Quote draft' + (avoid.length ? ' (more)' : '') });
+    const r = await ask(n, []); if (!r || r.error) return;
+    items = parseQuoteLines(r.out, have, example);
+    if (items.length < n && !userStopped) { const r2 = await ask(n - items.length, items); if (r2 && !r2.error) items = items.concat(parseQuoteLines(r2.out, new Set([...have, ...items.map(x => x.toLowerCase())]), example)); }      // the model wrote fewer than asked: ask once for only the missing ones
   }
-  items = [...new Set(items)].slice(0, n); const fromAI = items.length;
+  items = [...new Set(items)].slice(0, own ? 10 : n); const fromAI = items.length;
   const bank = (QBANK[cat] || QBANK.mindset).concat(...Object.values(QBANK)).filter(x => !have.has(x.toLowerCase()) && !items.includes(x));
-  for (const x of bank) { if (items.length >= n) break; if (!items.includes(x)) items.push(x); }
+  for (const x of own ? [] : bank) { if (items.length >= n) break; if (!items.includes(x)) items.push(x); }
   if (!items.length) return say('You already have all the quotes I can suggest. Try a different topic.', 'sys');
   /* ONE approval card per quote (Save / Skip each), plus a header with "Save all" */
   const cards = [];
@@ -15001,7 +15029,7 @@ async function aiQuotes(text, useAI) {            // draft quotes (Gemma if allo
   const gone = () => cards.forEach(c => { if (!c.state) { c.state = 2; c.row.innerHTML = '<i>(replaced)</i>'; } });
   const opts = [{ label: '\u2705 Save all ' + items.length, fn: () => { cards.forEach(c => c.save()); say(`Saved ${cards.filter(c => c.state === 1).length} quote(s) to Motivation. Say "undo" to remove the last one.`); } },
     useAI ? { label: '\ud83d\udd01 Try again', fn: () => { gone(); aiQuotes(text, true); } } : { label: '\ud83e\udd16 Ask ' + aiName() + ' instead', fn: () => { gone(); askLoad(() => aiQuotes(text, true), aiName() + ' will draft the quotes.'); } }, { label: '\u274c None', fn: () => { cards.forEach(c => c.skip()); say('Nothing saved.', 'sys'); } }];
-  choice(`I drafted ${items.length} ${cat} quote${items.length > 1 ? 's' : ''} for Motivation. Approve each card below, or save them all.` + (useAI && fromAI < items.length ? `\n(${aiName()} wrote ${fromAI}; the rest come from the built-in list.)` : useAI ? '' : '\n(From the built-in list. Tap "Ask ' + aiName() + ' instead" for AI-written ones.)'), opts, 'rule');
+  choice(`${own ? 'I read' : 'I drafted'} ${items.length} ${cat} quote${items.length > 1 ? 's' : ''}${own ? ' in your message' : ''} for Motivation. Approve each card below, or save them all.` + (asked > 10 && !own ? `\n(You asked for ${asked}; I make at most 10 at a time. Ask again for more.)` : '') + (own ? '' : useAI && fromAI < items.length ? `\n(${aiName()} wrote ${fromAI}; the rest come from the built-in list.)` : useAI ? '' : '\n(From the built-in list. Tap "Ask ' + aiName() + ' instead" for AI-written ones.)')), opts, 'rule');
   items.forEach(mkCard);
 }
 async function runAI(q, mode = cfg.mode, noGuide) {
@@ -15179,8 +15207,8 @@ function labelRx(E, skipKeys) {
   const parts = []; E.f.forEach(f => { if (skipKeys && skipKeys.includes(f.k)) return; [f.l, f.k, ...(f.al ? f.al.split('|') : [])].forEach(a => { if (a) parts.push(a.replace(/[%&]/g, '').toLowerCase()); }); });
   return [...new Set(parts)].filter(Boolean).sort((a, b) => b.length - a.length);
 }
-function parseVal(f, s) {
-  s = String(s).trim().replace(/^(?:is|as|to|at|of|=|:)\s+/i, '').replace(/[.,;]+$/, '').trim(); if (!s) return undefined;
+function parseVal(f, s, raw) {     // raw = the AI wrote this whole field (not cut out of your sentence): a title that starts with "to", "at", "is", "as" or "of" keeps that word
+  s = String(s).trim().replace(raw && f.t === 'text' ? /^(?:=|:)\s*/ : /^(?:is|as|to|at|of|=|:)\s+/i, '').replace(/[.,;]+$/, '').trim(); if (!s) return undefined;
   if (f.t === 'num') { const m = s.match(/-?\d[\d,]*(?:\.\d+)?/); return m ? +m[0].replace(/,/g, '') : undefined; }
   if (f.t === 'enum') { const l = s.toLowerCase(); for (const [rx, v] of f.syn || []) if (rx.test(l)) return v;
     if (f.k === 'emotion') return undefined;
@@ -15340,7 +15368,7 @@ async function aiFillFromText(ek, text) {
   const prompt = `${SCENE[E.tab] || MOTIVE[E.tab] || ''}\nUser said: "${redact(text).slice(0, 400)}"\nFill ONE JSON object for a new ${E.n}. Keys and types: ${help}.\nShape: ${schema}\nUse only facts present in the user text. Leave unknown optional fields out. Example for a different topic: ${sampleJson(ek, fs)}`;
   const r = await streamAI(() => [{ role: 'user', content: prompt.slice(0, 1600) }], { tokens: 220, temp: .2, label: 'Fill ' + E.n, json: js, hide: js });
   if (!r || r.error || !r.out) return null;
-  const got = readJsonFields(r.out, fs);
+  const got = readJsonFields(r.out, fs, E);
   // also run the rule extractor so "buy 1500 sell 1900" still fills entry/exit even if JSON is partial
   const fromText = extract(E, text, {});
   Object.keys(fromText).forEach(k => { if (got[k] === undefined) got[k] = fromText[k]; });
@@ -15364,24 +15392,24 @@ async function autoDraft() {
 }
 /* Gemma gets: the tab's purpose + the exact JSON form (keys, types, allowed values). The app then validates EVERY key against the schema and only keeps correct fields. */
 const jsonHelp = fs => fs.map(f => `${f.k} = ${f.t === 'list' ? 'list of short steps' : f.t === 'enum' ? 'one of ' + f.o.join('|') : f.t === 'num' ? 'number' : f.t === 'date' ? 'date YYYY-MM-DD' : 'short text'} (${f.l})`).join('; ');
-function readJsonFields(out, fs) {                        // tolerant: works on half-finished JSON too; unknown keys are ignored, bad values are dropped
+function readJsonFields(out, fs, E) {                        // tolerant: works on half-finished JSON too; unknown keys are ignored, bad values are dropped
   const got = {}, txt = String(out).replace(/```(?:json)?/g, '');
-  fs.forEach(f => { const re = new RegExp('"' + f.k + '"\\s*:\\s*("(?:\\\\.|[^"\\\\])*"|\\[[^\\]]*\\]?|-?\\d+(?:\\.\\d+)?)', 'i'), m = txt.match(re); if (!m) return; let raw = m[1], val;
+  fs.forEach(f => { const re = new RegExp('"(?:' + [f.k, ...aliasKeys(f, E, fs)].join('|') + ')"\\s*:\\s*("(?:\\\\.|[^"\\\\])*"|\\[[^\\]]*\\]?|-?\\d+(?:\\.\\d+)?)', 'i'), m = txt.match(re); if (!m) return; let raw = m[1], val;
     if (raw[0] === '[') { const items = [...raw.matchAll(/"((?:\\.|[^"\\])*)"/g)].map(x => x[1].trim()); val = items; }
     else if (raw[0] === '"') { try { val = JSON.parse(raw); } catch (e) { val = raw.slice(1, -1); } } else val = raw;
     if (f.t === 'list') { val = [...new Set((Array.isArray(val) ? val : String(val).split(/[;,]/)).map(x => String(x).trim()).filter(x => x.length >= 3 && x.length <= 100 && x.split(/\s+/).length >= 2 && !/^(a|an|the)\s/i.test(x) && !/^(\.+|item|step)$/i.test(x)))]; if (val.length >= 3) got[f.k] = val.slice(0, form?.n || 12); return; }
     val = String(Array.isArray(val) ? val.join(', ') : val).trim(); if (!val || /^(\.+|…|title|text|label|value|short text)$/i.test(val) || /^</.test(val)) return;
-    const pv = parseVal(f, val); if (pv !== undefined && pv !== '' && !(f.t === 'num' && pv === 0 && f.k !== 'progress')) got[f.k] = pv; });
+    const pv = parseVal(f, val, true); if (pv !== undefined && pv !== '' && !(f.t === 'num' && pv === 0 && f.k !== 'progress')) got[f.k] = pv; });
   return got;
 }
 /* PLAIN-TEXT drafting: a small model writes bullet lines / "Label: value" lines (it is good at that) and you SEE it live; the app reads the lines into the form. No JSON. */
 const labKey = s => String(s).toLowerCase().replace(/[%&:]/g, '').replace(/\s+/g, ' ').trim();
-function readLineFields(out, fs) {
-  const got = {};
-  String(out).split('\n').forEach(line => { line = line.replace(/^(\s*(?:[-*•]\s*)?)label\s*:\s*(?=[A-Za-z][A-Za-z /]{1,28}\s*[:=])/i, '$1'); const m = line.match(/^\s*(?:[-*•]\s*)?\**([A-Za-z][A-Za-z /]{1,28}?)\**\s*[:=]\s*(.+?)\s*$/); if (!m) return;
-    const f = fs.find(x => [x.l, x.k].some(a => labKey(a) === labKey(m[1]))); if (!f || got[f.k] !== undefined) return;
+function readLineFields(out, fs, E) {
+  const got = {}, E2 = E || { f: fs, ti: '', n: '' };
+  String(out).replace(/<\/?(?:think|thinking|answer)>/gi, '\n').split('\n').forEach(line => { line = line.replace(/\*\*|__|`/g, '').replace(/^(\s*(?:[-*•]\s*|\d{1,2}[.)]\s+)?)label\s*:\s*(?=[A-Za-z][A-Za-z /]{1,28}\s*[:=])/i, '$1'); const m = line.match(/^\s*(?:[-*•]\s*|\d{1,2}[.)]\s+)?([A-Za-z][A-Za-z0-9 /_-]{1,34}?(?:\s*\([^)]{0,30}\))?)\s*[:=]\s*(.+?)\s*$/); if (!m) return;
+    const f = fieldFor(E2, m[1], fs); if (!f || got[f.k] !== undefined) return;       // "Quote:", "Name:", "Heading:" and "Task:" are all read as the title field
     let val = m[2].replace(/\*\*/g, '').replace(/^["“]|["”]$/g, '').trim(); if (!val || /^(\.+|…|<.*>|short text|none|n\/a)$/i.test(val)) return;
-    const pv = parseVal(f, val); if (pv !== undefined && pv !== '' && !(f.t === 'num' && pv === 0)) got[f.k] = pv; });
+    const pv = parseVal(f, val, true); if (pv !== undefined && pv !== '' && !(f.t === 'num' && pv === 0)) got[f.k] = pv; });
   return got;
 }
 const bulletsOf = out => [...new Set(String(out).split('\n').map(x => x.trim()).filter(x => /^(?:[-*•]|\d+[.)])\s+/.test(x)).map(x => x.replace(/^(?:[-*•]|\d+[.)])\s+/, '').replace(/\*\*/g, '').trim()).filter(x => x.length >= 3 && x.length <= 100 && x.split(/\s+/).length >= 2))];
@@ -15398,9 +15426,9 @@ async function aiDraft() {
   const r = await streamAI(() => [{ role: 'user', content: redact(prompt).slice(0, 1400) }], { tokens, temp: .5, label: 'Draft ' + E.n, json: js, hide: js });   // visible: you watch Gemma write
   if (!r || r.error || !r.out || !form || form.ek !== ek) return;
   const got = {};
-  if (js) Object.assign(got, readJsonFields(r.out, fs));
+  if (js) Object.assign(got, readJsonFields(r.out, fs, E));
   if (isCk && !got.items) { const items = bulletsOf(r.out); if (items.length >= 3) got.items = items.slice(0, form.n || 12); }
-  else if (!isCk && !Object.keys(got).length) Object.assign(got, readLineFields(r.out, fs));
+  else if (!isCk && !Object.keys(got).length) Object.assign(got, readLineFields(r.out, fs, E));
   Object.keys(got).forEach(k => { if (sameAsSample(ek, k, got[k]) && !String(topic).toLowerCase().includes(String(got[k]).toLowerCase().slice(0, 12))) delete got[k]; });
   Object.keys(got).forEach(k => { if (form.auto.includes(k) || form.v[k] === undefined) { form.v[k] = got[k]; form.gotAI = (form.gotAI || []).concat(k); } });
   const n = Object.keys(got).length;
@@ -15413,7 +15441,7 @@ async function aiPatch(ek, r, instruction) {
   const prompt = `${E.n} now:\n${cur.join('\n')}\nUser request: "${redact(instruction).slice(0, 200)}"\nReply ONLY with the lines that must change, as "Label: new value". Allowed labels: ${fs.map(f => cap1(f.l)).join(', ')}.\nExample: request "make it high priority" -> Priority: high`;
   const js = fmtMode() === 'json', pj = `${E.n} now: ${JSON.stringify(Object.fromEntries(cur.map(x => x.split(': ')).map(([a, ...b]) => [a.toLowerCase(), b.join(': ')])))}\nUser request: "${redact(instruction).slice(0, 200)}"\nReturn ONE JSON object with ONLY the keys that must change. Allowed keys: ${fs.map(f => f.k).join(', ')}.\nExample: request "make it high priority" -> {"priority":"high"}`;
   const o = await streamAI(() => [{ role: 'user', content: (js ? pj : prompt).slice(0, 1200) }], { tokens: js ? 90 : 70, temp: .1, label: 'Edit ' + E.n, json: js, hide: js });
-  if (!o || o.error || !o.out) return null; const got = js ? readJsonFields(o.out, fs) : readLineFields(o.out, fs), ch = {}; Object.keys(got).forEach(k => { if (JSON.stringify(got[k]) !== JSON.stringify(r[k]) && grounded(String(got[k]), instruction + ' ' + String(r[k] ?? '')) || (fs.find(f => f.k === k)?.t === 'enum' && JSON.stringify(got[k]) !== JSON.stringify(r[k]))) ch[k] = got[k]; }); return Object.keys(ch).length ? ch : null;
+  if (!o || o.error || !o.out) return null; const got = js ? readJsonFields(o.out, fs, E) : readLineFields(o.out, fs, E), ch = {}; Object.keys(got).forEach(k => { if (JSON.stringify(got[k]) !== JSON.stringify(r[k]) && grounded(String(got[k]), instruction + ' ' + String(r[k] ?? '')) || (fs.find(f => f.k === k)?.t === 'enum' && JSON.stringify(got[k]) !== JSON.stringify(r[k]))) ch[k] = got[k]; }); return Object.keys(ch).length ? ch : null;
 }
 const need = () => ENT[form.ek].f.filter(f => f.req && form.v[f.k] === undefined && f.def === undefined);
 function fillDefaults(E, v) { const o = { ...v }; E.f.forEach(f => { if (o[f.k] === undefined && f.def !== undefined) o[f.k] = resolveDef(f, o); }); return o; }
@@ -16022,10 +16050,13 @@ function brainPrompt(tab) {
   const ents = own ? [own, ...others] : ['task', 'goal', 'habit', 'money', 'note', 'learning', 'checklist', 'quote', 'watch', 'trade'];
   return `You are the Life Ledger assistant. ${SCENE[tab] || SCENE.dashboard}\nTurn the user's request into plain lines. Lines allowed: Action (add, edit, delete, copy, complete, list, analyse, explain, open, mentor or chat), Item (${ents.join(', ')}), Target (name of an EXISTING item), then "Label: value" lines for fields: ${(own ? ENT[own].f : []).map(f => f.l).join(', ')}.\nCopy the user's own words for titles and names. Never invent dates, amounts or names. A question or unclear request is Action: chat.\nPAGE:\n${pageAgentCtx(tab, 700)}\nContext: ${JSON.stringify(jsonCtx(tab))}\n${brainExamples(tab)}`;
 }
-function parseLines(out) {                     // "Action: add / Item: task / Title: buy milk" -> the object the checker understands
+function parseLines(out) {                     // "Action: add / Item: task / Title: buy milk" -> the object the checker understands. Also reads "**Title:** x", "- Title: x", "1. Title: x", "Task_Title: x"
   const j = { fields: {} }; let any = false;
-  String(out).split('\n').forEach(line => { line = line.replace(/^(\s*(?:[-*•]\s*)?)label\s*:\s*(?=[A-Za-z][A-Za-z /]{1,28}\s*[:=])/i, '$1'); const m = line.match(/^\s*(?:[-*•]\s*)?([A-Za-z][A-Za-z /]{1,28}?)\s*[:=]\s*(.+?)\s*$/); if (!m) return; const k = m[1].toLowerCase().trim(), v = m[2].replace(/^["“]|["”]$/g, '').trim();
-    if (k === 'action') { j.action = v.toLowerCase().split(/[\s|,]/)[0]; any = true; } else if (k === 'item' || k === 'entity') j.entity = v.toLowerCase().split(/[\s|,]/)[0]; else if (k === 'target') j.target = v; else if (!/^user$/.test(k)) { j.fields[k] = v; j._n = (j._n || 0) + 1; } });
+  String(out).replace(/<\/?(?:think|thinking|answer)>/gi, '\n').split('\n').forEach(line => {
+    line = line.replace(/\*\*|__|`/g, '').replace(/^(\s*(?:[-*•]\s*|\d{1,2}[.)]\s+)?)label\s*:\s*(?=[A-Za-z][A-Za-z /]{1,28}\s*[:=])/i, '$1');
+    const m = line.match(/^\s*(?:[-*•]\s*|\d{1,2}[.)]\s+)?([A-Za-z][A-Za-z0-9 /_-]{1,34}?(?:\s*\([^)]{0,30}\))?)\s*[:=]\s*(.+?)\s*$/); if (!m) return;
+    const k = m[1].replace(/\([^)]*\)/g, ' ').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim(), v = m[2].replace(/^["“]|["”]$/g, '').trim();
+    if (k === 'action') { j.action = v.toLowerCase().split(/[\s|,]/)[0]; any = true; } else if (k === 'item' || k === 'entity') j.entity = v.toLowerCase().split(/[\s|,]/)[0]; else if (k === 'target') j.target = v; else if (!/^user$/.test(k) && !(k in j.fields)) { j.fields[k] = v; j._n = (j._n || 0) + 1; } });
   if (!j.action) { const b = String(out).match(/^\s*(add|edit|delete|copy|complete)\b/i); if (b) { j.action = b[1].toLowerCase(); any = true; } }
   return any || j._n >= 1 ? j : null;
 }
@@ -16034,6 +16065,34 @@ const parseJSONLoose = s => { s = String(s || ''); const i = s.indexOf('{'); if 
 const bWords = s => (String(s).toLowerCase().match(/[a-z0-9]+/g) || []).filter(w => w.length > 2);
 const grounded = (val, user) => { const w = bWords(val); if (!w.length) return true; const u = ' ' + bWords(user).join(' ') + ' ';
   return w.filter(x => u.includes(' ' + x + ' ') || u.includes(' ' + x.slice(0, Math.max(4, x.length - 2)))).length / w.length >= 0.6; };
+/* ---------- reading the AI's own field names (Title / Name / Heading / Task / Quote …) and checking its values ---------- */
+const TITLE_WORDS = /^(?:title|name|heading|headline|header|head|subject|topic|summary|label)$/;
+const TITLE_WEAK = /^(?:text|body|content|quote|rule|task|todo|to do|item|goal|habit|lesson|learning|note|mantra)$/;
+const ALIAS_STOP = new Set(['for', 'on', 'at', 'by', 'via', 'with', 'to', 'in', 'of']);
+function fieldFor(E, label, fs) {              // which form field did the AI mean by this label? exact name first, then the field's own aliases, then "title-like" words for the title field
+  fs = fs || E.f; const k = labKey(String(label == null ? '' : label).replace(/\*+|`/g, '').replace(/\([^)]*\)/g, ' ').replace(/[_\-]+/g, ' ')); if (!k) return null;
+  let f = fs.find(x => labKey(x.k) === k || labKey(x.l) === k || labKey(String(x.k).replace(/([a-z])([A-Z])/g, '$1 $2')) === k); if (f) return f;
+  f = fs.find(x => x.al && x.al.split('|').some(a => { a = a.replace(/[^a-z0-9 ]/gi, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); return a.length > 2 && !ALIAS_STOP.has(a) && a === k; })); if (f) return f;
+  const T = fs.find(x => x.k === E.ti && x.t === 'text'); if (!T) return null;
+  const noun = String(E.n || '').toLowerCase();
+  if (TITLE_WORDS.test(k) || (noun && (k === noun || k === noun + ' name' || k === noun + ' title' || k === noun + ' text'))) return T;
+  if ((E.ti === 'text' || E.ti === 'body') && TITLE_WEAK.test(k)) return T;
+  return null;
+}
+function aliasKeys(f, E, fs) {                 // JSON key spellings that mean the same field
+  const own = new Set(fs.map(x => String(x.k).toLowerCase())), out = new Set();
+  (f.al ? f.al.split('|') : []).forEach(a => { a = a.replace(/[^a-z0-9]/gi, '').toLowerCase(); if (a.length > 2 && !ALIAS_STOP.has(a) && !own.has(a)) out.add(a); });
+  if (E && f.k === E.ti && f.t === 'text') ['title', 'name', 'heading', 'headline', 'header', 'subject', 'topic', 'summary', 'text', 'quote', 'task'].forEach(a => { if (!own.has(a)) out.add(a); });
+  out.delete(String(f.k).toLowerCase()); return [...out];
+}
+const MONRX = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const WDRX = '(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?';
+/* did the PERSON name a date? (whole words only: "money", "market", "monitor" and "500" are not dates) */
+const DATE_SAID = new RegExp('\\b(?:today|tonight|tomorrow|yesterday|(?:next|last|this|coming)\\s+(?:week|weekend|month|year|' + WDRX + ')|' + WDRX + '|weekend|in\\s+\\d+\\s+(?:day|week|month)s?|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/-]\\d{1,2}(?:[/-]\\d{2,4})?|\\d{1,2}\\.\\d{1,2}\\.\\d{2,4}|\\d{1,2}(?:st|nd|rd|th)|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?' + MONRX + '|' + MONRX + '\\.?\\s+\\d{1,2}|january|february|march|april|june|july|august|september|october|november|december)\\b', 'i');
+const TIME_SAID = /\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)(?![a-z])|\b\d{1,2}:\d{2}\b|\bat\s+\d{1,2}\b|\b(?:noon|midnight|morning|afternoon|evening|night|tonight)\b/i;
+const STOPW = new Set('the and for with from that this these those you your our their his her its are was were been being have has had will would shall should could can may might must not but any all some about into onto over under than then also just very more most one two new add create make please'.split(' '));
+const groundedTitle = (val, user) => { const w = bWords(val).filter(x => !STOPW.has(x)); if (!w.length) return true; const u = ' ' + bWords(user).join(' ') + ' ';      // a title may drop or add small words ("the", "for", "please"): judge it by its real words
+  return w.filter(x => u.includes(' ' + x + ' ') || u.includes(' ' + x.slice(0, Math.max(4, x.length - 2)))).length / w.length >= 0.5; };
 const B_ACTS = ['add', 'edit', 'delete', 'copy', 'complete', 'list', 'analyse', 'explain', 'open', 'mentor', 'chat'];
 function brainValidate(j, text, tab, mode) {
   mode = mode || 'quick'; if (cfg.sysoff) return pureValidate(j, text, tab);
@@ -16046,18 +16105,18 @@ function brainValidate(j, text, tab, mode) {
   const E = ENT[ek], tg = String(j.target || '').trim(); if (tg && grounded(tg, text)) v.target = tg;
   const low = text.toLowerCase(), nums = (text.replace(/,/g, '').match(/\d+(?:\.\d+)?/g) || []);
   if (j.fields && typeof j.fields === 'object') for (const [k, raw] of Object.entries(j.fields)) {
-    const f = E.f.find(x => x.k === k || labKey(x.l) === labKey(k)); if (!f || raw == null || raw === '' || typeof raw === 'object' && !Array.isArray(raw)) continue;
-    const sv = Array.isArray(raw) ? raw.join(', ') : String(raw); let ok = true, pv = parseVal(f, sv), why = 'the value could not be read';
+    const f = fieldFor(E, k); if (!f || v.fields[f.k] !== undefined || raw == null || raw === '' || typeof raw === 'object' && !Array.isArray(raw)) continue;
+    const sv = Array.isArray(raw) ? raw.join(', ') : String(raw); let ok = true, pv = parseVal(f, sv, true), why = 'the value could not be read';
     if (pv === undefined) ok = false;
     else if (f.t === 'text' || f.t === 'sym' || f.t === 'list') {
       const genAsk = /\b(create|make|generate|write|draft|suggest|give me|need)\b/i.test(text) && DRAFTABLE.has(ek);
       // Creative entities (quotes, rules, …): when the user asked to *create*, the AI may invent the body text
-      ok = grounded(sv, text) || (genAsk && f.k === E.ti && sv.length >= 8 && sv.length <= 220)
+      ok = grounded(sv, text) || (f.k === E.ti && groundedTitle(sv, text)) || (genAsk && f.k === E.ti && sv.length >= 8 && sv.length <= 220)
         || (mode !== 'quick' && !f.req && f.k !== E.ti && sv.length <= (mode === 'deep' ? 220 : 120));
     }
     else if (f.t === 'num') ok = nums.includes(String(+String(sv).replace(/[^\d.-]/g, ''))) || (mode === 'deep' && !f.req && f.k !== 'amount' && isFinite(+String(sv).replace(/[^\d.-]/g, '')) && +String(sv).replace(/[^\d.-]/g, '') > 0);
-    else if (f.t === 'date') { ok = /\d|today|tomorrow|tonight|yesterday|\b(mon|tue|wed|thu|fri|sat|sun)|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|next|week/i.test(text) || String(pv) === addDays(0); why = 'you gave no date (today is used)'; }   // the AI writing today's date is harmless, so it is kept
-    else if (f.t === 'time') { ok = (/\d|noon|morning|evening|night|afternoon/i.test(text) || (mode === 'deep' && !f.req)) && !(/^0?0:00$/.test(String(pv)) && !/\b(midnight|12\s*am|0?0:00)\b/i.test(text)); why = 'you gave no time (00:00 is only a placeholder)'; }
+    else if (f.t === 'date') { ok = DATE_SAID.test(text) || String(pv) === addDays(0); why = 'you gave no date (today is used)'; }   // the AI writing today's date is harmless, so it is kept
+    else if (f.t === 'time') { ok = (TIME_SAID.test(text) || (mode === 'deep' && !f.req)) && !(/^0?0:00$/.test(String(pv)) && !/\b(midnight|12\s*am|0?0:00)\b/i.test(text)); why = 'you gave no time (00:00 is only a placeholder)'; }
     else if (f.t === 'enum') {                                                                                    // a valid option the AI picked (priority high, type expense ...) is kept; the user's own words win only when they name a different option
       const said = (f.o || []).find(o => String(o) !== String(pv) && new RegExp('\\b' + o + '\\b', 'i').test(low));
       if (said) { pv = said; ok = true; } else ok = (f.o || []).map(String).includes(String(pv)) || low.includes(String(pv)) || (f.syn || []).some(([rx, val]) => val === pv && rx.test(low)); why = 'not one of ' + (f.o || []).join(' / ');
@@ -16438,7 +16497,7 @@ const MCP = (() => {
       const vm = brainValidate(pj, text, E.tab, mode); if (vm && vm.ek && vm.A !== 'chat') { v = vm; Object.keys(vm.fields).forEach(k => src[k] = 'ai'); }
     }
     if (v && v.A === 'add' && !cfg.sysoff) {                                                                                 // system verification of invented values
-      const dateSaid = /\b(today|yesterday|tomorrow|tonight|\d{1,2}[\/.-]\d{1,2}|\d{4}-\d{2}-\d{2}|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun|week|month)\w*\b/i.test(text);
+      const dateSaid = DATE_SAID.test(text);
       if (E === ENT.money && v.fields.mode !== undefined && !/\b(upi|cash|card|gpay|google pay|phonepe|paytm|net ?banking|cheque|check|bank|wallet|credit|debit|neft|imps|cod)\b/i.test(String(v.fields.mode))) { notes.push(`payment mode: the AI wrote "${v.fields.mode}", which is not a payment method → removed`); delete v.fields.mode; delete src.mode; }
       E.f.forEach(f => { if (f.t === 'date' && v.fields[f.k] !== undefined && src[f.k] === 'ai' && !dateSaid && String(v.fields[f.k]) !== addDays(0)) { notes.push(`${f.l}: the AI wrote ${v.fields[f.k]} but you gave no date → removed (today is used)`); delete v.fields[f.k]; delete src[f.k]; } });
     }
@@ -17022,7 +17081,7 @@ async function handle0(text, opt) {
   if (!pending && !form && (YES.test(l) || NO.test(l))) return say('👍 Nothing is waiting for a yes / no right now. Tell me what to do, or type "help".', 'sys');          // "do it" with nothing waiting: run my last request
   if (!opt?.again && !YES.test(l) && !NO.test(l) && !/^\//.test(text)) lastReq = text;
   if (roleBlocks(text, l)) return;
-  if (!opt?.multi) { multiReqId++; multiKeep = false; if (!form) { const mp = multiSplit(text); if (mp) return runMulti(mp); } }   // a normal new message cancels an older multi-request run
+  if (!opt?.multi) { multiReqId++; multiKeep = false; if (!form) { const mp = multiSplit(text); if (mp) return runMulti(mp); const bt = bulkAddTasks(text); if (bt) return batchTasks('add tasks: ' + bt.map(a => a.title).join('; '), true, { adds: bt }); } }   // a normal new message cancels an older multi-request run
   { const cm = l.match(/^(?:self ?-?check|check(?: all)?(?: tabs?)?|audit|what do you know(?: about (.+))?)$/) || l.match(/^(?:self ?-?check|check|audit)\s+(?:tab\s+)?([a-z ]{3,24})$/); if (cm) return MCP.selfTest(cm[1] || ''); }
   if (/^\/?(health|gaps?|data ?health|fill gaps|missing( data| fields)?)$/.test(l) || /\b(missing|empty|not (?:filled|updated)|incomplete|gaps?)\b.*\b(fields?|columns?|data|cards?)\b/.test(l)) return void openHealth();
   { const cm2 = l.match(/^\/?(?:colou?rs?|colou?r mode)(?:\s+(on|off))?$/); if (cm2) { const on = cm2[1] ? cm2[1] === 'on' : !llColorsOn(); setLlColors(on); return say(on ? '🎨 Colour look is ON: coloured step headings (MCP tool · AI chat · sample JSON · system) and coloured field values (you · AI · system).' : '🎨 Colour look is OFF: the old plain look.', 'sys'); } }
@@ -17672,10 +17731,25 @@ const TASK_HELP = 'TASKS IN BULK (one approval, one "undo"):\n• /tasks add cal
 const BT_V = { add: 'add', create: 'add', new: 'add', make: 'add', delete: 'delete', remove: 'delete', complete: 'complete', finish: 'complete', done: 'complete', tick: 'complete', edit: 'edit', update: 'edit', change: 'edit', move: 'edit', reopen: 'reopen' };
 const normT = x => String(x).replace(/\b(?<!at )(\d{1,2}(?::\d{2})?\s*(?:am|pm))\b/ig, 'at $1');   // "gym 7am" works like "gym at 7am"
 const splitList = s => String(s).split(/\r?\n|;|\|/).flatMap(x => x.split(/\s*,\s+/)).map(x => x.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim()).filter(Boolean);
-const explPri = s => { const m = String(s).match(/\b(high|medium|low)\b/i); return m ? m[1].toLowerCase() : /\b(urgent|important|asap)\b/i.test(s) ? 'high' : ''; };
+/* priority words: "high priority", "priority low", or a lone high / medium / low at the END of the task ("pay bill high"). A word inside the title ("buy low fat milk") is part of the title. */
+const PRI_PHRASE = /\b(?:(?:high|medium|low)\s+priority|priority\s*[:=]?\s*(?:high|medium|low))\b/i, PRI_END = /(?:^|\s)(?:high|medium|low)\s*$/i;
+const explPri = s => { s = String(s); const m = s.match(PRI_PHRASE) || s.match(PRI_END); return m ? (m[0].match(/high|medium|low/i) || [''])[0].toLowerCase() : /\b(urgent|important|asap)\b/i.test(s) ? 'high' : ''; };
+const stripPri = s => String(s).replace(PRI_PHRASE, ' ').replace(PRI_END, ' ').replace(/\b(?:urgent|important|asap)\b/ig, ' ').replace(/\s+/g, ' ').trim();
 const explDate = (o, s) => (o && o.date && (o.date !== addDays(0) || /\btoday\b/i.test(s))) ? o.date : '';
+/* "add task A and add task B" / "add task A; add task B" / one per line: several single-task sentences in ONE message become ONE bulk card.
+   (Before, the whole sentence became ONE task whose title held the second "add task …".) Each task keeps its OWN date, time and priority. Returns [{title,date,time,priority}] or null. */
+function bulkAddTasks(text) {
+  const t = String(text || '').trim(); if (t.length < 14 || t.length > 900 || /^\//.test(t) || /\?\s*$/.test(t)) return null;
+  const VB = '(?:please\\s+)?(?:add|create|new|make)\\s+(?:a\\s+|another\\s+|one\\s+)?(?:new\\s+)?(?:task|todo|to-do)s?\\b';
+  const head = new RegExp('^' + VB + '\\s*(?:to\\s+|:|-)?\\s*', 'i'), sep = new RegExp('(?:\\r?\\n|;|,|\\s+and\\s+then|\\s+then|\\s+and\\s+also|\\s+also|\\s+and|\\s+&)\\s*(?=' + VB + ')', 'i');
+  const parts = t.split(sep).map(x => x.trim()).filter(Boolean);
+  if (parts.length < 2 || parts.length > 15 || !parts.every(x => head.test(x) && x.replace(head, '').trim().length > 1)) return null;
+  const today = addDays(0);
+  const adds = parts.map(p => { const it = p.replace(head, '').trim(), o = mods(normT(it)), title = stripPri(o.s || it); return title ? { title, date: explDate(o, it) || today, time: o.time || '', priority: explPri(it) || 'medium' } : null; }).filter(Boolean);
+  return adds.length > 1 ? adds : null;
+}
 /* ---------- bulk tasks through the AI: the model writes the task list, the system checks it (AI + system only), you approve ONCE ---------- */
-const BT_RX = /^(add|create|new|make|delete|remove|complete|finish|done|tick|edit|update|change|move|reopen)\s+(?:(?:multiple|many|several|these|all|my|the)\s+)*tasks\b\s*[:\-]?\s*([\s\S]*)$/i;
+const BT_RX = /^(add|create|new|make|delete|remove|complete|finish|done|tick|edit|update|change|move|reopen)\s+(?:(?:multiple|many|several|these|all|my|the|\d{1,2})\s+)*tasks\b\s*[:\-]?\s*([\s\S]*)$/i;
 function isBulkTasks(t) { const m = String(t).match(BT_RX); if (!m || !m[2].trim()) return false; const v = BT_V[m[1].toLowerCase()]; return v !== 'edit' && splitList(m[2]).length >= 2; }
 async function batchTasksAI(text) {
   const m = text.match(BT_RX); if (!m) return false;
@@ -17688,7 +17762,7 @@ async function batchTasksAI(text) {
   if (userStopped) return true;
   const j = (typeof parseJSONLoose === 'function' ? parseJSONLoose(out) : null) || {}, arr = (Array.isArray(j.tasks) ? j.tasks : Array.isArray(j) ? j : []).slice(0, 25);
   const wd = s => String(s).toLowerCase().split(/[^a-z0-9\u0B80-\u0BFF]+/).filter(x => x.length >= 3), tl = text.toLowerCase(), said = s => { const w = wd(s); return !w.length || w.some(x => tl.includes(x.slice(0, 5))); };
-  const okD = d => /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d)), dateSaid = /\b(today|yesterday|tomorrow|tonight|\d{1,2}[\/.-]\d{1,2}|\d{4}-\d{2}-\d{2}|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun|week|month)\w*\b/i.test(text);
+  const okD = d => /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d)), dateSaid = DATE_SAID.test(text);
   const tm = s => { s = String(s || '').trim(); let k = s.match(/^(\d{1,2}):(\d{2})$/); if (k && +k[1] < 24 && +k[2] < 60) return String(+k[1]).padStart(2, '0') + ':' + k[2]; k = s.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i); if (k) { let h = +k[1] % 12 + (/pm/i.test(k[3]) ? 12 : 0); return String(h).padStart(2, '0') + ':' + (k[2] || '00'); } return ''; };
   const notes = [];
   if (v !== 'add') {
@@ -17704,8 +17778,9 @@ async function batchTasksAI(text) {
   if (!adds.length) { if (sysOn) { bubble('⚠️ The AI gave no readable task list, so the system read your list instead.', 'ai', 'sys'); return batchTasks(text, false); } say('⚠️ The AI did not return a readable task list. Try again or rephrase.', 'sys'); return true; }
   if (sysOn) {
     adds = adds.filter(a => { if (said(a.title)) return true; notes.push('"' + a.title + '": not in your message → removed'); return false; });
+    adds.forEach(a => { if (a.time && !TIME_SAID.test(text)) { notes.push('"' + a.title + '": the AI wrote time ' + a.time + ' but you gave no time → removed'); a.time = ''; } if (a.priority !== 'medium' && !/\b(high|low|urgent|important|asap|priority)\b/i.test(text)) { notes.push('"' + a.title + '": the AI wrote priority ' + a.priority + ' but you gave none → medium'); a.priority = 'medium'; } });
     adds.forEach(a => { if (!dateSaid && a.date !== today) { notes.push('"' + a.title + '": the AI wrote ' + a.date + ' but you gave no date → today'); a.date = today; } });
-    rule.forEach(it => { const t = String(it).replace(/\b(?:high|medium|low)\b(?:\s+priority)?|\b(?:urgent|important|asap)\b/ig, '').replace(/\s+/g, ' ').trim(); if (t && !adds.some(a => wd(a.title).some(x => t.toLowerCase().includes(x.slice(0, 5))))) { adds.push({ title: t.slice(0, 120), date: today, time: '', priority: explPri(it) || 'medium', src: 'sys' }); notes.push('"' + t + '": the AI left it out → added from your message'); } });
+    rule.forEach(it => { const t = stripPri(it); if (t && !adds.some(a => wd(a.title).some(x => t.toLowerCase().includes(x.slice(0, 5))))) { adds.push({ title: t.slice(0, 120), date: today, time: '', priority: explPri(it) || 'medium', src: 'sys' }); notes.push('"' + t + '": the AI left it out → added from your message'); } });
   }
   if (!adds.length) { if (sysOn) { bubble('⚠️ The AI gave no readable task list, so the system read your list instead.', 'ai', 'sys'); return batchTasks(text, false); } say('⚠️ The AI did not return a readable task list. Try again or rephrase.', 'sys'); return true; }
   bubble('🤖 The AI read your list: ' + adds.length + ' task' + (adds.length > 1 ? 's' : '') + '.\n' + (sysOn ? (notes.length ? '🛡 System check:\n• ' + notes.join('\n• ') : '🛡 System check: every task and value matches your words.') : '(AI only: the system adds or removes nothing; it only keeps dates, times and priorities in a valid format)') + '\nNothing is saved until you approve.', 'ai', 'ai');
@@ -17714,7 +17789,7 @@ async function batchTasksAI(text) {
 function batchTasks(text, forced, pre) {
   const VB = 'add|create|new|make|delete|remove|complete|finish|done|tick|edit|update|change|move|reopen';
   const rx = forced ? new RegExp('^(' + VB + ')\\b\\s*(?:tasks?\\b)?\\s*[:\\-]?\\s*([\\s\\S]*)$', 'i')
-    : new RegExp('^(' + VB + ')\\s+(?:(?:multiple|many|several|these|all|my|the)\\s+)*tasks\\b\\s*[:\\-]?\\s*([\\s\\S]*)$', 'i');
+    : new RegExp('^(' + VB + ')\\s+(?:(?:multiple|many|several|these|all|my|the|\\d{1,2})\\s+)*tasks\\b\\s*[:\\-]?\\s*([\\s\\S]*)$', 'i');
   const sel = text.match(/^(delete|remove|complete|finish|tick|done|reopen)\s+(?:all\s+)?(?:the\s+)?(done|completed|finished|overdue|today'?s?)\s+tasks?\s*$/i);
   const m = sel ? null : text.match(rx); if (!m && !sel) return false;
   const today = addDays(0), all = DB.get('tasks'); let v, rows = [], hit = [], miss = [], run, head;
@@ -17730,7 +17805,7 @@ function batchTasks(text, forced, pre) {
     if (v === 'add') {
       const items = splitList(body); if (!items.length || (!forced && items.length < 2)) return false;
       const last = items[items.length - 1], g = mods(normT(last));
-      const adds = pre && pre.adds ? pre.adds : items.map((it, i) => { const o = mods(normT(it)), title = String(o.s || it).replace(/\b(?:high|medium|low)\b(?:\s+priority)?|\b(?:urgent|important|asap)\b/ig, '').replace(/\s+/g, ' ').trim(); if (!title) return null;
+      const adds = pre && pre.adds ? pre.adds : items.map((it, i) => { const o = mods(normT(it)), title = stripPri(o.s || it); if (!title) return null;
         const own = explDate(o, it), shared = i < items.length - 1 ? explDate(g, last) : '';
         return { title, date: own || shared || today, time: o.time || '', priority: explPri(it) || explPri(last) || 'medium' }; }).filter(Boolean);
       if (!adds.length) return false;
@@ -18623,8 +18698,8 @@ function pureValidate(j, text, tab) {
   if (!j) return null; const A = String(j.action || '').toLowerCase().replace('analyze', 'analyse'); if (!B_ACTS.includes(A)) return null;
   const claimed = ENT[String(j.entity || '').toLowerCase()] ? String(j.entity).toLowerCase() : null, ek = claimed || TAB_ENT[tab] || null, v = { A, ek, target: String(j.target || '').trim().slice(0, 120), fields: {}, dropped: [] }; if (!ek) return v;
   const E = ENT[ek]; if (j.fields && typeof j.fields === 'object') for (const [k, raw] of Object.entries(j.fields)) {
-    const f = E.f.find(x => x.k === k || labKey(x.l) === labKey(k)); if (!f || raw == null || raw === '' || (typeof raw === 'object' && !Array.isArray(raw))) continue;
-    const pv = parseVal(f, Array.isArray(raw) ? raw.join(', ') : String(raw)); if (pv === undefined) v.dropped.push(k); else v.fields[f.k] = pv; }
+    const f = fieldFor(E, k); if (!f || v.fields[f.k] !== undefined || raw == null || raw === '' || (typeof raw === 'object' && !Array.isArray(raw))) continue;
+    const pv = parseVal(f, Array.isArray(raw) ? raw.join(', ') : String(raw), true); if (pv === undefined) v.dropped.push(k); else v.fields[f.k] = pv; }
   return v;
 }
 /* ---------- battery saver: leave the app → after N seconds the model is unloaded, generation stopped, animations paused ---------- */
