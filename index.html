@@ -16310,7 +16310,7 @@ const MCP = (() => {
     card.title('Asking the AI model…');
     try {                                                                                        // what the AI is allowed to see besides tools: skills and memory (so you can watch it)
       const sk = cfg.useskills && !cfg.talk ? (skillsBlock(q), skLast.slice()) : null;
-      card.step('\ud83e\udde9 Skills · ' + (sk === null ? 'OFF' : sk.length ? sk.join(', ') : 'none matched')).ok(sk === null ? 'Skills are OFF (/skills on).' : sk.length ? 'These saved skills match your words, so their text is added to the AI prompt:\n' + sk.map(x => '\u2022 ' + x).join('\n') : 'No saved skill matches this request, so none is sent.');
+      card.step('\ud83e\udde9 Skills · ' + (sk === null ? 'OFF' : sk.length ? sk.join(', ') : 'none matched')).ok(sk === null ? 'Skills are OFF (/skills on).' : sk.length ? 'Router read this as ' + skRouteTxt() + '. These skills fit it, so their text is added to the AI prompt:\n' + sk.map(x => '\u2022 ' + x).join('\n') : 'No saved skill matches this request, so none is sent.');
       const mb = cfg.mem ? memBest(q, taskType(q), 3) : null;
       card.step('\ud83d\udcbe Memory · ' + (mb === null ? 'OFF' : mb.length + ' past item' + (mb.length === 1 ? '' : 's') + ' used')).ok(mb === null ? 'Agent memory is OFF (/memory on).' : mb.length ? 'Similar earlier requests that worked, added as hints:\n' + mb.map(e => '\u2022 ' + String(e.q || '').slice(0, 70) + (e.ex ? ' \u2192 ' + String(e.ex).slice(0, 90) : '')).join('\n') : 'Nothing similar in memory yet.');
     } catch (e) {}
@@ -16796,7 +16796,28 @@ const MCP = (() => {
     return { scope: 'page', need, tab, entity, tools: M.tools, ask: M.ask, why: `they differ → ${need} on your ${tab ? tabLabel(tab) : 'saved'} data` };
   }
   const CHIT = /^(hi+|hai+|hello+|hey+|heya|yo|good\s*(morning|afternoon|evening|night)|thanks?(\s*you)?|thank\s*you|ok(ay)?|cool|nice|great|bye|how are you\??|who are you\??|what can you do\??)[\s.!?…]*$/i;
-  async function agent(q, mode, K0) {
+  /* ---------- double-check gate: the rules (router) and the AI each guess what you mean; if they disagree or nothing is clear, YOU confirm before the AI acts ---------- */
+  const NEED_TXT = { task: 'create / edit / copy / delete something', analysis: 'read and analyse my saved data', both: 'read my data, then change something', chat: 'just talk (no saved data)', guide: 'explain how the app works', mentor: 'coach me from my past entries' };
+  const descD = d => !d || d.scope === 'general' ? '💬 a general question (do not use my saved data)' : ((d.need === 'task' || d.need === 'both') ? '🛠 ' : '📖 ') + (NEED_TXT[d.need] || d.need) + (d.tab ? ' · ' + tabLabel(d.tab) + ' tab' : '') + (d.entity && ENT[d.entity] ? ' · ' + ENT[d.entity].n : '');
+  function doubtOf(S, M, D, q) {                                     // returns the reason I am unsure, or '' when I am sure
+    if (LS('confirm') === '0' || CHIT.test(String(q).trim())) return '';
+    const wr = n => n === 'task' || n === 'both', page = S.scope === 'page' || D.scope === 'page' || (M && M.scope === 'page');
+    if (!page) return '';
+    if (M && S.scope !== M.scope) return 'the rules and the AI disagree on whether this is about your saved data';
+    if (M && wr(S.need) !== wr(M.need)) return 'the rules and the AI disagree on whether to change something or only read / explain';
+    if (M && S.tab && M.tab && S.tab !== M.tab) return 'they point at different tabs (' + tabLabel(S.tab) + ' or ' + tabLabel(M.tab) + ')';
+    if (M && wr(D.need) && S.entity && M.entity && S.entity !== M.entity) return 'they point at different items (' + S.entity + ' or ' + M.entity + ')';
+    if (wr(D.need) && !D.entity && !D.tab) return 'I cannot tell which tab or item to change';
+    if (M && M.conf != null && M.conf < .35 && wr(D.need)) return 'I am only ' + Math.round(M.conf * 100) + '% sure what you want';
+    return '';
+  }
+  function askIntent(q, mode, K0, S, M, D, why) {
+    const seen = new Set(), opts = [], add = (d, tools) => { if (!d) return; const o = { scope: d.scope, need: d.need, tab: d.tab || '', entity: d.entity || '', tools: tools || [], ask: '', why: 'you confirmed it' }, k = [o.scope, o.need, o.tab, o.entity].join('|'); if (seen.has(k)) return; seen.add(k); opts.push({ label: descD(o), fn: () => { say('✅ Understood: ' + descD(o) + '. Passing it to the AI now.', 'sys'); agent(q, mode, K0, { D: o }); } }); };
+    add(D, D.tools); add(S); add(M, M && M.tools); add({ scope: 'general', need: 'chat' });
+    opts.push({ label: '✏️ Let me say it again', fn: () => say('OK. Type it again in your own words (name the tab or item to help me).', 'sys') });
+    chips('🤔 I want to be sure before the AI works on this, because ' + why + '.\nYou said: "' + String(q).slice(0, 120) + '"\n• Rules read it as: ' + descD(S) + (M ? '\n• The AI read it as: ' + descD(M) : '') + '\nWhich one is right?', opts.slice(0, 5), 'sys');
+  }
+  async function agent(q, mode, K0, force) {
     const card = agentCard('Agent · understanding your message'), K = K0 || mcpClassify(q), S = sysGuess(K), t0 = Date.now();
     if (CHIT.test(String(q).trim()) && !K0) return ask(q, mode, { kind: 'general', data: false, ek: null, tab: null }, { card });      // small talk: no router call (saves a whole model run)
     if (cfg.sysoff) card.step('AI only mode').ok('Rule-based system is OFF: the AI model decides what to read, create, edit, delete or explain. You only give the final approval.'); else card.step('System guess (rules + keywords)').ok(fmtG(S));
@@ -16812,13 +16833,15 @@ const MCP = (() => {
       M = G && (!Dm || Dm.conf < .5) ? G : (Dm || G);
     } else if (sure) card.step('Gemma router skipped').ok('rules and Decision Maker already agree (' + Math.round(Dm.conf * 100) + '%) → saves a model call');
     else if (!Dm) card.step('Small-model mode (270M)').ok('Gemma is not asked to classify; rules decide' + (BRAIN.embReady() ? '' : ' (load the Decision Maker for better routing)'));
-    const D = cfg.sysoff ? (M ? decide(M, M, q) : (S.scope === 'page' && !CHIT.test(String(q).trim()) ? { scope: 'page', need: S.kind === 'mentor' ? 'mentor' : S.need, tab: S.tab, entity: S.entity, tools: [], ask: '', why: 'AI only: the model gave no readable plan, so the keyword hint was used' } : { scope: 'general', need: 'chat', tab: '', entity: '', tools: [], ask: '', why: 'AI only: the model gave no plan, so it answers directly' })) : decide(S, M, q);
+    let D = cfg.sysoff ? (M ? decide(M, M, q) : (S.scope === 'page' && !CHIT.test(String(q).trim()) ? { scope: 'page', need: S.kind === 'mentor' ? 'mentor' : S.need, tab: S.tab, entity: S.entity, tools: [], ask: '', why: 'AI only: the model gave no readable plan, so the keyword hint was used' } : { scope: 'general', need: 'chat', tab: '', entity: '', tools: [], ask: '', why: 'AI only: the model gave no plan, so it answers directly' })) : decide(S, M, q);
     const VAGUE = /^\s*(?:please\s+)?(?:change|edit|update|modify|delete|remove|fix|undo|do|copy|complete|finish|mark)\s+(?:it|that|this|them|one)\b/i;
     if (D.ask && !VAGUE.test(q)) D.ask = '';   // small models over-ask: keep the question only for truly vague messages ("change it")
     if (cfg.sysoff && D.scope === 'page' && D.need !== 'chat') { if (!D.entity && S.entity) D.entity = S.entity; if (!D.tab && S.tab) D.tab = S.tab; if (!D.tab && D.entity && ENT[D.entity]) D.tab = ENT[D.entity].tab; }   // rules only fill blanks the model left empty
     if (cfg.sysoff && D.scope === 'general' && !CHIT.test(String(q).trim()) && D.need !== 'mentor' && S.scope === 'page' && S.need !== 'chat') { D.scope = 'page'; D.need = S.need === 'task' ? 'task' : S.kind === 'mentor' ? 'mentor' : 'analysis'; D.entity = D.entity || S.entity; D.tab = D.tab || S.tab; D.why += ' · small model said general, but your words point at your saved data'; }   // safety net for a 0.6B router
     if (D.scope === 'page' && (D.need === 'analysis' || D.need === 'chat') && /^\s*(?:how|where)\b[\s\S]*\b(add|create|edit|delete|copy|use|open|find|log|set up|change)\b/i.test(q) && (D.tab || D.entity)) { D.need = 'guide'; }   // "how do I add a habit" is an app-guide question
+    if (force && force.D) { D = { ...force.D, ask: '' }; }
     card.step('Compare + decide').ok(`${D.why}\n→ scope=${D.scope} · need=${D.need}` + (D.tab ? ' · tab=' + D.tab : '') + (D.entity ? ' · item=' + D.entity : ''));
+    if (!force && !multiKeep) { const dbt = doubtOf(S, M, D, q); if (dbt) { card.finish('Not sure what you mean → asking you'); askIntent(q, mode, K0, S, M, D, dbt); return true; } }
     if (D.ask && D.scope === 'page' && !D.tab && !D.entity && S.need !== 'chat') {            // Gemma is unsure and nothing concrete was found: ask, then the chat continues
       card.finish('Needs one detail from you'); say('❓ ' + D.ask, 'ai'); pushChat(redact(q).slice(0, 300), D.ask); return true; }
     if (D.scope === 'general') { return ask(q, mode, { kind: (S.kind === 'mentor' || D.need === 'mentor') ? 'mentor' : 'general', data: false, ek: null, tab: null }, { card }); }
@@ -16880,7 +16903,7 @@ const MCP = (() => {
     const d = bubble('', 'ai', 'sys'); d.body.innerHTML = '<b>🧪 Dry run</b> · <i>' + esc(q) + '</i><pre style="white-space:pre-wrap;font-size:11px;margin:6px 0">' + esc(L.join('\n')) + '</pre>'; return true;
   }
   const meta = () => Object.entries(T).map(([n, t]) => ({ n, ...t }));
-  return { callModel, selfTest, dryRun, agent, ask, act, manifest, run, tools: T, meta, lbl, master, toolOn, tabOk, perm: P, savePerm, weekLast: () => weekReview.last };
+  return { doubtOf, askIntent, sysGuess, callModel, selfTest, dryRun, agent, ask, act, manifest, run, tools: T, meta, lbl, master, toolOn, tabOk, perm: P, savePerm, weekLast: () => weekReview.last };
 })();
 
 /* ---------- slash commands + autocomplete ---------- */
@@ -16968,6 +16991,8 @@ async function handle0(text, opt) {
   { const mm = text.match(/^mcp\b[,:]?\s*([\s\S]*)$/i); if (mm) return mcpRun(mm[1]); }
   if (/^(tools|show tools|tool list)$/.test(l)) return openMcp();
   // 1) explicit AI: "/gemma ...", "/g ...", "gemma ...", "ai ...": always answered by the model, never by rules
+  { const sn = !cfg.talk && (text.match(/^(?:please\s+)?(create|add|new|make|edit|update|modify|change|copy|duplicate|clone|delete|remove)\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:ai\s+|agent\s+)?skill\b\s*(?:called\s+|named\s+)?([\s\S]*)$/i)); if (sn) return skillNL(sn[1], sn[2]); if (/^\/confirm\b/i.test(text)) { const w = text.replace(/^\/confirm\s*/i, '').toLowerCase(); if (/^(off|0|no)$/.test(w)) SS('confirm', '0'); else if (/^(on|1|yes)$/.test(w)) SS('confirm', '1'); return say('🤔 Double-check is ' + (LS('confirm') === '0' ? 'OFF' : 'ON (I ask you when the rules and the AI disagree, or when I cannot tell what to change)') + '. Use /confirm on or /confirm off.', 'sys'); }
+  if (!cfg.talk && /^(?:show|list|open)\s+(?:my\s+)?(?:ai\s+)?skills$/i.test(text)) return showSkills(); }
   curQ = text; { const xs = extraSlash(text); if (xs) return xs; } if (!cfg.sysoff && batchTasks(text, false)) return;
   let ask = null, mode = cfg.mode, m, aiOnlyAsk = false, forceAI = false;
   if ((m = text.match(/^\/([\w?]+)\s*([\s\S]*)$/))) {
@@ -17626,12 +17651,61 @@ const SKP = 'll_ai_skills', SK_DEF = [
 let skForce = '';
 const skGet = () => { try { const a = JSON.parse(localStorage.getItem(SKP) || 'null'); if (Array.isArray(a)) return a; } catch (e) {} return SK_DEF.map(x => ({ ...x })); };
 const skSet = a => { try { localStorage.setItem(SKP, JSON.stringify(a)); } catch (e) {} };
+const SK_KINDS = ['general', 'read', 'analysis', 'action', 'mentor'], SK_OFF = 'll_ai_skoff', SK_MAX = 900;
 function skClean(o) {
   if (!o || typeof o !== 'object') return null;
-  const nm = String(o.name || '').trim().toLowerCase().replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40), tx = String(o.text || o.instructions || '').trim().slice(0, 600);
+  const nm = String(o.name || '').trim().toLowerCase().replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40), tx = String(o.text || o.instructions || '').trim().slice(0, SK_MAX);
   if (!nm || !tx) return null;
-  return { id: nm, name: nm, on: o.on !== false, always: !!o.always, trig: String(Array.isArray(o.trig) ? o.trig.join(',') : (o.trig || o.triggers || '')).trim().slice(0, 200), text: tx };
+  const csv = v => String(Array.isArray(v) ? v.join(',') : (v || '')).toLowerCase().split(/[,\s]+/).map(s => s.replace(/[^a-z0-9_-]/g, '')).filter(Boolean).join(',').slice(0, 120);
+  const r = { id: nm, name: nm, on: o.on !== false, always: !!o.always, trig: String(Array.isArray(o.trig) ? o.trig.join(',') : (o.trig || o.triggers || '')).trim().slice(0, 200), text: tx };
+  const tb = csv(o.tabs), kd = csv(o.kinds).split(',').filter(k => SK_KINDS.includes(k)).join(','), sm = String(o.sample || o.example || '').trim().slice(0, 300);
+  if (tb) r.tabs = tb; if (kd) r.kinds = kd; if (sm) r.sample = sm;
+  return r;
 }
+/* ---- built-in skills: made from your own tabs and forms (SCENE + ENT + SAMPLE), so they can never go out of date ---- */
+const skOffGet = () => { try { const a = JSON.parse(localStorage.getItem(SK_OFF) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
+const skOffSet = a => { try { localStorage.setItem(SK_OFF, JSON.stringify(a)); } catch (e) {} };
+const SK_KIND_BI = {
+  general: ['Answer from general knowledge in 1 to 4 plain sentences. Do not use or mention the user\'s own data unless asked. If unsure, say so briefly.',
+    'User: what is a stop loss?\nAnswer: A stop loss is an order that closes a trade at a price you set, so one bad trade cannot hurt much. Place it before you enter.'],
+  read: ['Read first, then answer: take every number, title and date from the tool result, never from memory. Say clearly when nothing is found. 1 to 4 short lines.',
+    'User: how many tasks are pending today?\nAnswer: 3 pending today: pay rent (high), gym 6 pm, call bank.'],
+  analysis: ['Use this shape: Finding (one line) → Evidence (up to 3 exact numbers from the data) → Action (one concrete step). Compare with the previous period when the data has it. Never invent a number.',
+    'Finding: spending rose 18% vs last month.\nEvidence: food 6,200 (was 4,900); travel 2,100.\nAction: cap food at 5,000 this month.'],
+  action: ['Do exactly what was asked: name the item and tab; use only values the user said (the app fills defaults); ask ONE short question if a required field is missing; for edit, copy or delete find the item by its title and never touch another; the user approves every change.',
+    'User: delete task buy milk\nAction: delete · Item: task · Target: buy milk'],
+  mentor: ['Be an honest, kind coach: 1) what is going well (from the data) 2) the main mistake or gap with evidence from the user\'s own entries 3) ONE concrete step for the next 7 days. Process over profit; no buy or sell calls.',
+    'Going well: you set a stop-loss on 8 of 10 trades.\nGap: both losses came after 2 pm, entered without a setup.\nNext 7 days: no new trade after 2 pm unless the checklist is fully ticked.']
+};
+function skTabSkill(tab) {
+  const sc = SCENE[tab]; if (!sc) return null;
+  const ek = TAB_ENT[tab], E = ek && ENT[ek], t = [sc];
+  if (E) {
+    const key = E.f.find(f => f.k === E.ti), req = E.f.filter(f => f.req).map(f => f.l || f.k);
+    t.push('Create needs: ' + (req.join(', ') || 'only the text') + '; every other field has a default. Edit, copy or delete: find the ' + E.n + ' by its ' + ((key && (key.l || key.k)) || 'title') + '.');
+    t.push('FORM ' + E.n + ' (* = required): ' + E.f.map(f => (f.l || f.k) + (f.req ? '*' : '') + (f.t === 'enum' && f.o ? '(' + f.o.join('|') + ')' : f.t === 'num' ? '(number)' : f.t === 'date' ? '(date)' : '')).join(', ') + '.');
+  }
+  const sm = ek && SAMPLE[ek];
+  return { id: 'tab-' + tab, name: 'tab-' + tab, builtin: true, always: false, trig: '', tabs: tab, kinds: 'action,read,analysis,mentor', text: t.join(' '), sample: sm ? 'User: ' + sm.say + '\nAction: add · Item: ' + ek + ' · ' + JSON.stringify(sm.f) : '' };
+}
+function skBuiltins() {
+  const off = skOffGet(), out = [];
+  Object.keys(SCENE).forEach(tab => { try { const b = skTabSkill(tab); if (b) out.push(b); } catch (e) {} });
+  SK_KINDS.forEach(k => out.push({ id: 'kind-' + k, name: 'kind-' + k, builtin: true, always: false, trig: '', tabs: '', kinds: k, text: SK_KIND_BI[k][0], sample: SK_KIND_BI[k][1] }));
+  out.forEach(b => { b.on = !off.includes(b.name); });
+  return out;
+}
+const skFind = name => { name = String(name || '').trim().toLowerCase(); return skGet().find(z => z.name === name) || skBuiltins().find(z => z.name === name) || null; };
+function skCopy(from, to) {                              // copy a skill (yours or built-in) into your own list; the same name as a built-in = your version replaces it
+  const s = skFind(from); if (!s) return null;
+  const a = skGet(), base = String(to || s.name + '-copy').trim().toLowerCase().replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36) || s.name + '-copy'; let nm = base, i = 2;
+  while (a.some(z => z.name === nm)) nm = base + '-' + i++;
+  const o = skClean({ ...s, name: nm, on: true }); if (!o) return null; a.push(o); skSet(a); return nm;
+}
+let skTrash = null;
+function skDelete(name) { const a = skGet(), x = a.find(z => z.name === String(name || '').trim().toLowerCase()); if (!x) return false; skTrash = x; skSet(a.filter(z => z !== x)); return true; }
+
+
 function skImport(raw) {                                  // one skill object, an array, or {skills:[…]}; same name = updated
   let j; try { j = JSON.parse(String(raw || '').trim()); } catch (e) { return null; }
   const arr = Array.isArray(j) ? j : Array.isArray(j && j.skills) ? j.skills : (j && typeof j === 'object') ? [j] : [];
@@ -17641,50 +17715,104 @@ function skImport(raw) {                                  // one skill object, a
 }
 const skExport = (list, fname) => saveFile(fname, JSON.stringify({ type: 'life-ledger-skills', v: 1, skills: list }, null, 1));
 function skPickFile(cb) { const f = document.createElement('input'); f.type = 'file'; f.accept = '.json,application/json,.txt'; f.multiple = true; f.onchange = async () => { for (const file of Array.from(f.files || [])) cb(await file.text(), file.name); }; f.click(); }
-function showSkills() {
+function showSkills(editName) {
   const d = bubble('', 'ai', 'sys'); d.classList.add('llai-plan'); const root = document.createElement('div'); root.className = 'llai-sk'; d.body.appendChild(root);
   const el = (t, c, h) => { const e = document.createElement(t); if (c) e.className = c; if (h != null) e.innerHTML = h; return e; };
-  let editing = null, pasteOpen = false, note = '';
-  const render = () => { root.innerHTML = ''; const a = skGet();
-    root.appendChild(el('div', '', '<b>🧩 Skills</b> <small>' + (cfg.useskills ? 'ON' : 'OFF') + ' · ' + a.length + ' saved · only matching skills (max 3) are sent to the model. Use one directly: <b>/skill name your question</b></small>'));
+  const mkb = (bt, t, fn) => { const m = /^(\S+)\s*([\s\S]*)$/.exec(t), b = el('button', ''); b.innerHTML = '<span>' + esc(m[1]) + '</span><span class="l">' + esc(m[2]) + '</span>'; b.title = t; b.type = 'button'; b.onclick = fn; bt.appendChild(b); return b; };
+  const tags = x => (x.tabs ? '<small>tabs: ' + esc(x.tabs) + '</small>' : '') + (x.kinds ? '<small>for: ' + esc(x.kinds) + '</small>' : '');
+  let editing = editName || null, pasteOpen = false, note = '', biOpen = false;
+  const render = () => { root.innerHTML = ''; const a = skGet(), bi = skBuiltins(), mine = new Set(a.map(z => z.name));
+    root.appendChild(el('div', '', '<b>🧩 Skills</b> <small>' + (cfg.useskills ? 'ON' : 'OFF') + ' · ' + a.length + ' yours + ' + bi.length + ' built-in · the router reads your question (type, tab, item) and sends only the best 3 to 4 skills. Use one directly: <b>/skill name your question</b> · see what it picks: <b>/skill route your question</b></small>'));
     if (note) root.appendChild(el('div', 'row', '<small>' + esc(note) + '</small>'));
-    a.forEach((x, i) => { const r = el('div', 'row' + (x.on ? '' : ' off'), '<b>' + esc(x.name) + '</b> ' + (x.always ? '<small>always on</small>' : '<small>triggers: ' + esc(x.trig || '(use with /skill)') + '</small>') + '<small>' + esc(String(x.text).slice(0, 140)) + '</small>'), bt = el('div', 'bt');
-      const mk = (t, fn) => { const m = /^(\S+)\s*([\s\S]*)$/.exec(t), b = el('button', ''); b.innerHTML = '<span>' + esc(m[1]) + '</span><span class="l">' + esc(m[2]) + '</span>'; b.title = t; b.type = 'button'; b.onclick = fn; bt.appendChild(b); return b; };
-      mk('▶ Use', () => { const t = $('llAiTxt'); t.value = '/skill ' + x.name + ' '; t.focus(); });
-      mk('✏️ Edit', () => { editing = x.name; render(); root.querySelector('.sk-form')?.scrollIntoView({ block: 'nearest' }); });
-      mk(x.on ? '⏸ Off' : '▶ On', () => { a[i].on = !a[i].on; skSet(a); render(); });
-      mk('📌 Always', () => { a[i].always = !a[i].always; skSet(a); render(); }).classList.toggle('on', !!x.always);
-      mk('⬆️ Export', () => { skExport([x], 'skill-' + x.name + '.json'); note = 'Exported skill "' + x.name + '".'; render(); });
-      mk('🗑', () => { if (!confirm('Delete skill "' + x.name + '"?')) return; a.splice(i, 1); skSet(a); render(); });
+    a.forEach((x, i) => { const r = el('div', 'row' + (x.on ? '' : ' off'), '<b>' + esc(x.name) + '</b> ' + (x.always ? '<small>always on</small>' : '<small>triggers: ' + esc(x.trig || '(use with /skill)') + '</small>') + tags(x) + '<small>' + esc(String(x.text).slice(0, 140)) + '</small>'), bt = el('div', 'bt');
+      mkb(bt, '▶ Use', () => { const t = $('llAiTxt'); t.value = '/skill ' + x.name + ' '; t.focus(); });
+      mkb(bt, '✏️ Edit', () => { editing = x.name; render(); root.querySelector('.sk-form')?.scrollIntoView({ block: 'nearest' }); });
+      mkb(bt, '📄 Copy', () => { const nm = skCopy(x.name); note = nm ? 'Copied to "' + nm + '". Edit the copy below.' : 'Could not copy.'; editing = nm; render(); root.querySelector('.sk-form')?.scrollIntoView({ block: 'nearest' }); });
+      mkb(bt, x.on ? '⏸ Off' : '▶ On', () => { a[i].on = !a[i].on; skSet(a); render(); });
+      mkb(bt, '📌 Always', () => { a[i].always = !a[i].always; skSet(a); render(); }).classList.toggle('on', !!x.always);
+      mkb(bt, '⬆️ Export', () => { skExport([x], 'skill-' + x.name + '.json'); note = 'Exported skill "' + x.name + '".'; render(); });
+      mkb(bt, '🗑', () => { if (!confirm('Delete skill "' + x.name + '"? (/skill undo brings it back)')) return; skDelete(x.name); note = 'Deleted "' + x.name + '". Type /skill undo to restore it.'; render(); });
+      r.appendChild(bt); root.appendChild(r); });
+    const bh = el('div', 'row', '<b>📚 Built-in skills</b> <small>' + bi.length + ' made from your tabs and forms (' + bi.filter(z => z.on).length + ' on). They follow your forms automatically. Copy one to change it: your copy with the same name replaces the built-in.</small>'), bhb = el('div', 'bt');
+    mkb(bhb, biOpen ? '▾ Hide' : '▸ Show list', () => { biOpen = !biOpen; render(); }); bh.appendChild(bhb); root.appendChild(bh);
+    if (biOpen) bi.forEach(x => { const r = el('div', 'row' + (x.on ? '' : ' off'), '<b>' + esc(x.name) + (mine.has(x.name) ? ' <small>(replaced by yours)</small>' : '') + '</b>' + tags(x) + '<small>' + esc(String(x.text).slice(0, 140)) + '</small>'), bt = el('div', 'bt');
+      mkb(bt, '▶ Use', () => { const t = $('llAiTxt'); t.value = '/skill ' + x.name + ' '; t.focus(); });
+      mkb(bt, '📄 Copy to edit', () => { const nm = skCopy(x.name, x.name); note = nm ? 'Your own copy "' + nm + '" is ready to edit; it replaces the built-in.' : 'Could not copy.'; editing = nm; render(); root.querySelector('.sk-form')?.scrollIntoView({ block: 'nearest' }); });
+      mkb(bt, x.on ? '⏸ Off' : '▶ On', () => { const off = skOffGet().filter(z => z !== x.name); if (x.on) off.push(x.name); skOffSet(off); render(); });
       r.appendChild(bt); root.appendChild(r); });
     const cur = editing ? a.find(z => z.name === editing) : null;
-    const f = el('div', 'row sk-form', '<b>' + (cur ? '✏️ Edit skill: ' + esc(cur.name) : '➕ New skill') + '</b>'); const n = el('input'), t = el('input'), x = el('textarea'), cnt = el('small'), ab = el('label', '', '<input type="checkbox"> 📌 Always send this skill'), b = el('button', '', cur ? 'Save changes' : 'Save skill');
-    n.placeholder = 'name (e.g. diary-helper)'; t.placeholder = 'trigger words, comma separated (optional)'; x.placeholder = 'Instructions the AI must follow (short is faster, max 600 characters)'; x.rows = 4; b.type = 'button';
-    if (cur) { n.value = cur.name; t.value = cur.trig || ''; x.value = cur.text; ab.firstChild.checked = !!cur.always; }
-    const upd = () => { cnt.textContent = x.value.length + '/600 characters'; }; x.oninput = upd; upd();
-    b.onclick = () => { const o = skClean({ name: n.value, trig: t.value, text: x.value, always: ab.firstChild.checked, on: cur ? cur.on : true }); if (!o) { note = 'A skill needs a name and instructions.'; render(); return; }
+    const f = el('div', 'row sk-form', '<b>' + (cur ? '✏️ Edit skill: ' + esc(cur.name) : '➕ New skill') + '</b>'); const n = el('input'), t = el('input'), tb = el('input'), kd = el('input'), x = el('textarea'), sm = el('textarea'), cnt = el('small'), ab = el('label', '', '<input type="checkbox"> 📌 Always send this skill'), b = el('button', '', cur ? 'Save changes' : 'Save skill');
+    n.placeholder = 'name (e.g. diary-helper)'; t.placeholder = 'trigger words, comma separated (optional)'; tb.placeholder = 'only on these tabs, e.g. journal,money (optional)'; kd.placeholder = 'only for question types: ' + SK_KINDS.join(', ') + ' (optional)';
+    x.placeholder = 'Instructions the AI must follow (short is faster, max ' + SK_MAX + ' characters)'; sm.placeholder = 'One short example answer or format (optional, sent to bigger models)'; x.rows = 4; sm.rows = 2; b.type = 'button';
+    if (cur) { n.value = cur.name; t.value = cur.trig || ''; tb.value = cur.tabs || ''; kd.value = cur.kinds || ''; x.value = cur.text; sm.value = cur.sample || ''; ab.firstChild.checked = !!cur.always; }
+    const upd = () => { cnt.textContent = x.value.length + '/' + SK_MAX + ' characters'; }; x.oninput = upd; upd();
+    b.onclick = () => { const o = skClean({ name: n.value, trig: t.value, tabs: tb.value, kinds: kd.value, text: x.value, sample: sm.value, always: ab.firstChild.checked, on: cur ? cur.on : true }); if (!o) { note = 'A skill needs a name and instructions.'; render(); return; }
       const a2 = skGet().filter(z => z.name !== o.name && z.name !== editing); a2.push(o); skSet(a2); note = (cur ? 'Updated' : 'Saved') + ' skill "' + o.name + '".'; editing = null; render(); };
-    f.append(n, t, x, cnt, ab, b); if (cur) { const cb = el('button', '', 'Cancel'); cb.type = 'button'; cb.onclick = () => { editing = null; render(); }; f.appendChild(cb); } root.appendChild(f);
+    f.append(n, t, tb, kd, x, sm, cnt, ab, b); if (cur) { const cb = el('button', '', 'Cancel'); cb.type = 'button'; cb.onclick = () => { editing = null; render(); }; f.appendChild(cb); } root.appendChild(f);
     const bar = el('div', 'bt'); const mb = (t2, fn) => { const bb = el('button', '', t2); bb.type = 'button'; bb.onclick = fn; bar.appendChild(bb); };
     mb('⬇️ Export all', () => { skExport(skGet(), 'life-ledger-skills-' + stamp() + '.json'); note = 'Exported ' + skGet().length + ' skills.'; render(); });
     mb('⬆️ Import file(s)', () => skPickFile(txt => { const r = skImport(txt); note = r ? 'Imported: ' + r.add + ' new, ' + r.upd + ' updated' + (r.bad ? ', ' + r.bad + ' skipped (missing name or text)' : '') + '.' : 'That file is not valid skills JSON.'; render(); }));
     mb('📋 Paste import', () => { pasteOpen = !pasteOpen; render(); });
-    mb('↺ Reset to defaults', () => { if (!confirm('Replace all skills with the 3 defaults?')) return; skSet(SK_DEF.map(z => ({ ...z }))); note = 'Reset to defaults.'; render(); });
+    mb('↺ Reset to defaults', () => { if (!confirm('Replace all your skills with the 3 defaults? Built-in skills stay.')) return; skSet(SK_DEF.map(z => ({ ...z }))); note = 'Reset to defaults.'; render(); });
     root.appendChild(bar);
-    if (pasteOpen) { const pr = el('div', 'row', '<b>📋 Paste skills JSON</b> <small>one skill {"name":…,"text":…,"trig":…} or a list</small>'), ta = el('textarea'), go = el('button', '', 'Import'); ta.rows = 5; go.type = 'button'; go.onclick = () => { const r = skImport(ta.value); note = r ? 'Imported: ' + r.add + ' new, ' + r.upd + ' updated' + (r.bad ? ', ' + r.bad + ' skipped' : '') + '.' : 'That is not valid JSON.'; if (r) pasteOpen = false; render(); }; pr.append(ta, go); root.appendChild(pr); }
+    if (pasteOpen) { const pr = el('div', 'row', '<b>📋 Paste skills JSON</b> <small>one skill {"name":…,"text":…,"trig":…,"tabs":…,"kinds":…,"sample":…} or a list</small>'), ta = el('textarea'), go = el('button', '', 'Import'); ta.rows = 5; go.type = 'button'; go.onclick = () => { const r = skImport(ta.value); note = r ? 'Imported: ' + r.add + ' new, ' + r.upd + ' updated' + (r.bad ? ', ' + r.bad + ' skipped' : '') + '.' : 'That is not valid JSON.'; if (r) pasteOpen = false; render(); }; pr.append(ta, go); root.appendChild(pr); }
   };
   render();
 }
+function skRouteShow(q) {                                  // "/skill route <question>": what the router would send, and why
+  const use = skPick(q), C = skRoute, mem = (() => { try { return cfg.mem ? memBest(q, taskType(q), 3) : null; } catch (e) { return []; } })();
+  bubble('🧭 Router · "' + String(q).slice(0, 80) + '"\n• Type: ' + C.kind + ' · Tab: ' + (C.tab || 'none (general)') + ' · Item: ' + (C.ek || 'none') + ' · Model size: ' + skTier() +
+    '\n• Skills (' + use.length + '): ' + (use.length ? use.map(x => x.name + (x.builtin ? ' (built-in)' : '')).join(', ') : 'none') + (cfg.useskills ? '' : ' (skills are OFF: /skill on)') +
+    '\n• Memory: ' + (mem === null ? 'OFF' : mem.length ? mem.length + ' similar past success(es)' : 'nothing similar yet') +
+    '\n• MCP tools it would call: type  /dryrun ' + q, 'ai', 'sys');
+  return true;
+}
+async function skDraft(desc) {                             // the model drafts a skill from a plain description (offline fallback: your words become the skill)
+  say('🧩 Drafting a skill…', 'sys');
+  const sys = 'You write short instruction skills for the AI inside a personal planner app. Reply with ONE JSON object only: {"name":"kebab-case-name","trig":"3 to 6 trigger words, comma separated","tabs":"optional tab ids","text":"max 450 characters of concrete imperative rules","sample":"one short example answer"}. No explanation.';
+  let o = null;
+  try { const raw = await Promise.race([MCP.callModel(sys, 'Skill wanted: ' + desc, true, 420, .2), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 60000))]); o = parseJSONLoose(raw); } catch (e) {}
+  let x = skClean(o), how = 'drafted by the AI';
+  if (!x) { const ws = skWords(desc).slice(0, 3); x = skClean({ name: ws.join('-') || 'my-skill', trig: skWords(desc).slice(0, 5).join(','), text: desc.charAt(0).toUpperCase() + desc.slice(1) }); how = 'made from your words (the model was not available)'; }
+  if (!x) return say('I could not make a skill from that. Try: /skill add name | trigger words | instructions', 'sys');
+  const a = skGet().filter(z => z.name !== x.name); a.push(x); skSet(a);
+  say('🧩 Skill "' + x.name + '" ' + how + ' and saved. Check and edit it below (or /skill delete ' + x.name + ').', 'sys'); showSkills(x.name);
+}
+function skillNL(verb, body) {                             // plain sentences: "create skill …", "edit skill …", "copy skill …", "delete skill …"
+  body = String(body || '').trim(); const v = verb.toLowerCase();
+  if (/^(create|add|new|make)$/.test(v)) { if (!body) { showSkills(); return true; } if (body.includes('|')) return skillCmd('add ' + body); const m = body.match(/^([a-z0-9][\w-]{1,38})\s*[:\-–]\s*([\s\S]{8,})$/i); if (m) return skillCmd('add ' + m[1] + '|' + m[2]); return skDraft(body); }
+  if (/^(edit|update|modify|change)$/.test(v)) { const m = body.match(/^([\w-]+)\s*(?:[:|]|\bto\b|\bwith\b)\s*([\s\S]+)$/i); return skillCmd('edit ' + (m ? m[1] + '|' + m[2] : body)); }
+  if (/^(copy|duplicate|clone)$/.test(v)) return skillCmd('copy ' + body);
+  return skillCmd('delete ' + body.split(/\s+/)[0]);
+}
 function skillCmd(r) {
-  const lw = r.toLowerCase(); if (!r || lw === 'list') { showSkills(); return true; }
+  r = String(r || '').trim(); const lw = r.toLowerCase(); let m;
+  if (!r || lw === 'list' || lw === 'tabs' || lw === 'builtin') { showSkills(); return true; }
   if (/^(on|off)$/.test(lw)) { cfg.useskills = lw === 'on'; SS('useskills', cfg.useskills ? '1' : '0'); paintQ(); say('🧩 Skills are ' + (cfg.useskills ? 'ON' : 'OFF') + '.', 'sys'); return true; }
-  if (lw === 'reset') { skSet(SK_DEF.map(z => ({ ...z }))); say('Skills reset to the 3 defaults.', 'sys'); return true; }
+  if (lw === 'reset') { skSet(SK_DEF.map(z => ({ ...z }))); say('Your skills were reset to the 3 defaults (built-in skills are unchanged).', 'sys'); return true; }
   if (lw === 'export') { skExport(skGet(), 'life-ledger-skills-' + stamp() + '.json'); say('⬇️ Exported ' + skGet().length + ' skills.', 'sys'); return true; }
   if (lw === 'import') { skPickFile(txt => { const o = skImport(txt); say(o ? '🧩 Imported: ' + o.add + ' new, ' + o.upd + ' updated.' : 'That file is not valid skills JSON.', 'sys'); }); return true; }
-  let m = r.match(/^add\s+([^|]+)\|([^|]*)\|([\s\S]+)$/i) || r.match(/^add\s+([^|]+)\|([\s\S]+)$/i);
-  if (m) { const nm = m[1].trim().toLowerCase().replace(/[^\w-]+/g, '-'), two = m.length === 3, trig = two ? nm.replace(/-/g, ',') : m[2].trim(), tx = (two ? m[2] : m[3]).trim(); const a = skGet().filter(z => z.name !== nm); a.push({ id: nm, name: nm, on: true, always: false, trig, text: tx.slice(0, 600) }); skSet(a); say('🧩 Skill "' + nm + '" saved. Triggers: ' + (trig || 'none') + '.', 'sys'); return true; }
-  if ((m = r.match(/^(?:del|delete|remove)\s+(\S+)$/i))) { const a = skGet(), b = a.filter(z => z.name !== m[1].toLowerCase()); skSet(b); say(a.length === b.length ? 'No skill called ' + m[1] + '.' : '🗑 Skill removed.', 'sys'); return true; }
-  const w = r.split(/\s+/), sk = skGet().find(z => z.name.toLowerCase() === w[0].toLowerCase()), rest = r.slice(w[0].length).trim();
+  if (lw === 'undo') { if (!skTrash) { say('Nothing to restore.', 'sys'); return true; } const a = skGet().filter(z => z.name !== skTrash.name); a.push(skTrash); skSet(a); say('↩️ Skill "' + skTrash.name + '" restored.', 'sys'); skTrash = null; return true; }
+  if ((m = r.match(/^route\s+([\s\S]+)$/i))) return skRouteShow(m[1].trim());
+  if ((m = r.match(/^draft\s+([\s\S]+)$/i))) return skDraft(m[1].trim());
+  if ((m = r.match(/^(on|off)\s+(\S+)$/i))) {
+    const nm = m[2].toLowerCase(), on = m[1].toLowerCase() === 'on', a = skGet(), i = a.findIndex(z => z.name === nm);
+    if (i >= 0) { a[i].on = on; skSet(a); } else if (skBuiltins().some(b => b.name === nm)) { const off = skOffGet().filter(z => z !== nm); if (!on) off.push(nm); skOffSet(off); } else { say('No skill called ' + nm + '.', 'sys'); return true; }
+    say('🧩 Skill "' + nm + '" is ' + (on ? 'ON' : 'OFF') + '.', 'sys'); return true; }
+  if ((m = r.match(/^(?:copy|duplicate|clone)\s+(\S+)(?:\s+(?:as\s+|to\s+|into\s+)?(\S+))?$/i))) { const nm = skCopy(m[1], m[2]); say(nm ? '📄 Copied to "' + nm + '". Change it with: /skill edit ' + nm : 'No skill called ' + m[1] + '.', 'sys'); return true; }
+  if ((m = r.match(/^(?:edit|update|modify|change)\s+([^|\s]+)\s*(?:\|([\s\S]*))?$/i))) {
+    const nm = m[1].toLowerCase(); let cur = skGet().find(z => z.name === nm);
+    if (!cur && skBuiltins().some(b => b.name === nm)) { skCopy(nm, nm); cur = skGet().find(z => z.name === nm); say('📄 "' + nm + '" is built-in, so I made your own editable copy with the same name. Yours is used instead of the built-in.', 'sys'); }
+    if (!cur) { say('No skill called ' + nm + '. Your skills:', 'sys'); showSkills(); return true; }
+    if (m[2] == null || !m[2].trim()) { showSkills(nm); return true; }
+    const p = m[2].split('|').map(s => s.trim()), o = skClean({ ...cur, ...(p.length >= 2 ? { trig: p[0], text: p.slice(1).join(' | ') } : { text: p[0] }) });
+    if (!o) { say('That edit would leave the skill empty.', 'sys'); return true; }
+    skSet(skGet().map(z => z.name === nm ? o : z)); say('✏️ Skill "' + nm + '" updated.', 'sys'); return true; }
+  if ((m = r.match(/^add\s+([^|]+)\|([^|]*)\|([\s\S]+)$/i) || r.match(/^add\s+([^|]+)\|([\s\S]+)$/i))) { const nm = m[1].trim().toLowerCase().replace(/[^\w-]+/g, '-'), two = m.length === 3, trig = two ? nm.replace(/-/g, ',') : m[2].trim(), tx = (two ? m[2] : m[3]).trim(); const a = skGet().filter(z => z.name !== nm); const o = skClean({ name: nm, trig, text: tx }); if (!o) { say('A skill needs a name and instructions.', 'sys'); return true; } a.push(o); skSet(a); say('🧩 Skill "' + o.name + '" saved. Triggers: ' + (trig || 'none') + '. Change it: /skill edit ' + o.name, 'sys'); return true; }
+  if ((m = r.match(/^(?:del|delete|remove)\s+(\S+)$/i))) { const nm = m[1].toLowerCase();
+    if (!skGet().some(z => z.name === nm) && skBuiltins().some(b => b.name === nm)) { say('🔒 "' + nm + '" is built-in and cannot be deleted. Turn it off with /skill off ' + nm + ', or copy it (/skill copy ' + nm + ') and edit your copy.', 'sys'); return true; }
+    say(skDelete(nm) ? '🗑 Skill "' + nm + '" removed. Undo with /skill undo.' : 'No skill called ' + m[1] + '.', 'sys'); return true; }
+  const w = r.split(/\s+/), sk = skFind(w[0]), rest = r.slice(w[0].length).trim();
   if (!sk) { say('No skill called "' + w[0] + '". Your skills:', 'sys'); showSkills(); return true; }
   if (!rest) { const t = $('llAiTxt'); t.value = '/skill ' + sk.name + ' '; t.focus(); say('Type your question after the skill name.', 'sys'); return true; }
   return (async () => { skForce = sk.name; try { await handle(rest, {}); } finally { skForce = ''; } })();
@@ -17696,23 +17824,51 @@ function skillCmd(r) {
 let skLast = [];
 const SK_STOP = new Set('the and for with from that this what how why can you does please give show tell about have has are was were will would could should into your mine our any all new use using make made need want let get got its not but yes out one two'.split(' '));
 const skWords = s => (String(s || '').toLowerCase().match(/[a-z0-9]{3,}/g) || []).filter(w => !SK_STOP.has(w));
-function skPick(q) {
-  const ql = String(q || '').toLowerCase(), qw = new Set(skWords(q)), out = [];
-  skGet().filter(x => x.on && x.text).forEach(x => {
-    const forced = skForce && x.name.toLowerCase() === skForce.toLowerCase(); let s = 0;
+/* The router: read the question (type · tab · item), then pick the best skills for exactly that. Small models get fewer and shorter skills. */
+let skRoute = { tab: '', kind: 'general', ek: '' };
+const skTier = () => { try { return c2Tier(); } catch (e) { return 'tiny'; } };
+const skCut = (t, n) => { t = String(t || ''); if (t.length <= n) return t; const c = t.slice(0, n), i = c.lastIndexOf('. '); return i > n * .5 ? c.slice(0, i + 1) : c; };
+function skCtx(q) {
+  let K = null; try { K = mcpClassify(q); } catch (e) {}
+  const l = String(q || '').trim().toLowerCase(); let kind = SK_KINDS.includes(K && K.kind) ? K.kind : 'general';
+  if (kind === 'mentor' && K && !K.data && MCP_GENQ.test(l)) kind = 'general';                       // "what is a stop loss" is a general question
+  const G = { money: 'money', trading: 'journal', habits: 'habits', goals: 'goals', diary: 'diary', tasks: 'daily' };
+  const et = K && K.ek && ENT[K.ek] && ENT[K.ek].tab; let tab = (kind === 'action' && et) || (K && K.tab) || et || '';   // "log trade" = the trade item, not the Log tab
+  if (!tab && kind !== 'general') tab = /\b(spend|spending|spent|saving|savings|budget|expens\w*)\b/.test(l) ? 'money' : (G[grpOf(l)] || ((K && K.data) || kind === 'action' ? activeTab() : ''));
+  return { kind, tab, ek: (K && K.ek) || (tab && TAB_ENT[tab]) || '' };
+}
+const skRouteTxt = () => 'a ' + skRoute.kind + ' question' + (skRoute.tab ? ' on the ' + skRoute.tab + ' tab' : '') + (skRoute.ek ? ' (item: ' + skRoute.ek + ')' : '');
+function skPick(q, max) {
+  const ql = String(q || '').toLowerCase(), qw = new Set(skWords(q)), C = skCtx(q), out = []; skRoute = C;
+  const mine = skGet(), names = new Set(mine.map(z => z.name));
+  mine.concat(skBuiltins().filter(b => !names.has(b.name))).filter(x => (x.on || (skForce && x.name.toLowerCase() === skForce.toLowerCase())) && x.text).forEach(x => {
+    const forced = skForce && x.name.toLowerCase() === skForce.toLowerCase(); let s = 0, dead = false;
     if (forced) s = 100; else if (x.always) s = 50; else {
-      String(x.trig || '').split(',').forEach(t => { t = t.trim().toLowerCase(); if (t && ql.includes(t)) s += 3; });
-      const nm = x.name.toLowerCase().replace(/[-_]+/g, ' '); if (nm && ql.includes(nm)) s += 3;
-      const dw = new Set(skWords(x.name.replace(/[-_]+/g, ' ') + ' ' + String(x.trig || '').replace(/,/g, ' ') + ' ' + x.text)); let hit = 0; qw.forEach(w => { if (dw.has(w)) hit++; }); if (hit >= 2) s += hit;   // meaning overlap
+      let hit = 0;
+      String(x.trig || '').split(',').forEach(t => { t = t.trim().toLowerCase(); if (t && ql.includes(t)) { s += 3; hit++; } });
+      if (!x.builtin) {
+        const nm = x.name.toLowerCase().replace(/[-_]+/g, ' '); if (nm && ql.includes(nm)) { s += 3; hit++; }
+        const dw = new Set(skWords(x.name.replace(/[-_]+/g, ' ') + ' ' + String(x.trig || '').replace(/,/g, ' ') + ' ' + x.text)); let h = 0; qw.forEach(w => { if (dw.has(w)) h++; }); if (h >= 2) { s += h; hit++; }   // meaning overlap
+      }
+      const tabs = String(x.tabs || '').split(',').filter(Boolean), kinds = String(x.kinds || '').split(',').filter(Boolean);
+      if (tabs.length) { if (tabs.includes(C.tab) || (C.ek && tabs.includes(C.ek))) s += 4; else if (!hit) dead = true; }        // tab-scoped skill: only on its own tab (or when its trigger words are said)
+      if (kinds.length) { if (kinds.includes(C.kind)) s += 2; else s = s > 3 ? s - 3 : 0; }                                  // kind-scoped skill: only for its question type
     }
-    if (s >= 2) out.push({ x, s });
+    if (!dead && s >= 2) out.push({ x, s: s + (x.builtin ? (x.tabs ? 0 : -.5) : 1) });
   });
-  return out.sort((a, b) => b.s - a.s).slice(0, 3).map(o => o.x);
+  const lim = max || { tiny: 3, small: 3, mid: 4 }[skTier()] || 3;
+  return out.sort((a, b) => b.s - a.s).slice(0, lim).map(o => o.x);
 }
 function skillsBlock(q) {
   skLast = []; if (!cfg.useskills || cfg.talk) return '';
-  const use = skPick(q); skLast = use.map(x => x.name);
-  return use.length ? '\nSKILLS (follow these when they apply):\n' + use.map(x => '• ' + x.name + ': ' + String(x.text).slice(0, 400)).join('\n') : '';
+  const use = skPick(q), tier = skTier(), cap = { tiny: 560, small: 1000, mid: 1700 }[tier] || 560, per = { tiny: 220, small: 380, mid: 600 }[tier] || 220, lines = []; let used = 0;
+  use.forEach(x => {
+    const room = cap - used; if (room < 100) return;
+    let l = '• ' + x.name + ': ' + skCut(x.text, Math.min(per, room - 20));
+    if (x.sample && tier !== 'tiny' && room - l.length > 140) l += '\n  Example: ' + String(x.sample).slice(0, Math.min(220, room - l.length - 30));
+    lines.push(l); used += l.length; skLast.push(x.name);
+  });
+  return lines.length ? '\nSKILLS (follow these when they apply):\n' + lines.join('\n') : '';
 }
 function markSkills() {                       // small chip under the answer: which skills the AI read and applied
   if (!skLast.length) return; const lg = $('llAiLog'); if (!lg) return;
@@ -17737,10 +17893,10 @@ async function talkChat(text) {
 
 /* ---------- 🧠 Agent memory notes: facts you teach the AI about this app / code (shown to the model when the question matches) ---------- */
 function memAddNote(txt) {
-  txt = String(txt != null ? txt : (prompt('Teach the AI one fact about your app or code. It is shown to the model when a question matches:') || '')).trim(); if (!txt) return false;
-  const a = memGet(); a.unshift({ k: 'note|' + txt.toLowerCase().slice(0, 60), q: txt.slice(0, 200), type: 'note', act: 'note', ex: txt.slice(0, 300), ok: 3, cancel: 0, fail: 0, t: Date.now(), first: Date.now() }); memSet(a); return true;
+  txt = String(txt != null ? txt : (prompt('Teach the AI one fact. Start with a tab name to keep it for that tab only, e.g. "journal: always ask my stop-loss first". Without a tab it is used everywhere it matches:') || '')).trim(); if (!txt) return false;
+  let tab = ''; const tm = txt.match(/^([a-z]+)\s*:\s*([\s\S]{4,})$/i); if (tm && typeof TABS !== 'undefined' && TABS[tm[1].toLowerCase()]) { tab = tm[1].toLowerCase(); txt = tm[2].trim(); }
+  const a = memGet(); a.unshift({ k: 'note|' + tab + '|' + txt.toLowerCase().slice(0, 60), q: txt.slice(0, 200), tab, type: 'note', act: 'note', ex: txt.slice(0, 300), ok: 3, cancel: 0, fail: 0, t: Date.now(), first: Date.now() }); memSet(a); return true;
 }
-
 /* ---------- 🔌 MCP servers: Resources (data to read) · Tools (functions to call) · Prompts (templates) ----------
    Add by hand, import / export JSON, or connect a remote MCP server over HTTP (JSON-RPC). Tools you switch on become tools the AI can call. */
 const MSK = 'll_mcp_srv', MS = { view: 'app', sel: null, sec: 'tools', form: null, out: {} };
@@ -18241,7 +18397,9 @@ function taskType(q) { q = String(q || ''); let K = null; try { K = mcpClassify(
 
 /* ---------- D) agent success memory: what worked (approved / saved / 👍) is remembered and reused as a short example ---------- */
 const MEM_K = 'll_ai_mem', STOPW = new Set('the and for with please can you what how this that are was has have from your into about make give show'.split(' '));
-const memGet = () => { const a = lsJ(MEM_K, []); return Array.isArray(a) ? a : []; };
+function memTag(q) { try { const C = skCtx(q); return { tab: C.tab || '', ek: C.ek || '', kind: C.kind }; } catch (e) { return { tab: '', ek: '', kind: '' }; } }   // which tab / item / question type this memory belongs to
+let memTagged = false;
+const memGet = () => { const a = lsJ(MEM_K, []); if (!Array.isArray(a)) return []; if (!memTagged) { try { let ch = false; a.forEach(e => { if (e && e.type !== 'note' && e.tab === undefined) { Object.assign(e, memTag(e.q)); ch = true; } }); memTagged = true; if (ch) lsW(MEM_K, a); } catch (e) {} } return a; };
 const memScore = e => e.ok * 2 - e.cancel - e.fail * 2;
 const memSet = a => { a.sort((x, y) => (memScore(y) + y.t / 1e13) - (memScore(x) + x.t / 1e13)); lsW(MEM_K, a.slice(0, 150)); };
 const wset = s => new Set(String(s).toLowerCase().replace(/[^a-z0-9\u0900-\u097f ]+/g, ' ').split(/\s+/).filter(w => w.length > 2 && !STOPW.has(w)));
@@ -18250,20 +18408,24 @@ function memNote(out, i) {
   if (!cfg.mem) return; const q = redact(String(i.q || curQ || lastReq || lastQ || '')).replace(/\s+/g, ' ').trim().slice(0, 140);
   if (!q || /^\/(history|hist|memory|mem|good|bad|skills?|notify|alerts?|agent|auto|steps?)\b/i.test(q) || /^(yes|no|ok|okay|undo|stop)$/i.test(q)) return;
   const type = i.type || taskType(q), key = type + '|' + String(i.act || '') + '|' + q.toLowerCase().slice(0, 60); if (memLast.k === key && memLast.o === out && Date.now() - memLast.t < 2500) return; memLast = { k: key, o: out, t: Date.now() };
-  const a = memGet(); let e = a.find(x => x.k === key); if (!e) { e = { k: key, q, type, act: String(i.act || '').slice(0, 40), ex: '', ok: 0, cancel: 0, fail: 0, t: 0, first: Date.now() }; a.unshift(e); }
+  const a = memGet(); let e = a.find(x => x.k === key); if (!e) { e = { k: key, q, ...memTag(q), type, act: String(i.act || '').slice(0, 40), ex: '', ok: 0, cancel: 0, fail: 0, t: 0, first: Date.now() }; a.unshift(e); }
   e[out] = (e[out] || 0) + 1; e.t = Date.now(); if (out === 'ok' && i.ex) e.ex = redact(String(i.ex)).replace(/\s+/g, ' ').trim().slice(0, 260); memSet(a);
 }
 function memChoice(text, opts, i) { if (!opts || opts.length < 2 || !/^✅/.test(opts[0].label)) return; const t = String(text || '').split('\n'); memNote(i === 0 ? 'ok' : 'cancel', { act: t[0].replace(/[^\w\s]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 3).join(' '), ex: t.slice(0, 3).join(' · ').replace(/^[⚠️📋\s]+/, '') }); }
 function memAns(good, q, text) { memNote(good ? 'ok' : 'cancel', { q, type: taskType(q), act: 'answer', ex: good ? String(text || '').replace(/\s+/g, ' ').slice(0, 260) : '' }); try { showToast(good ? 'Saved to agent memory' : 'Noted, will avoid this style', good ? 'success' : 'info'); } catch (e) {} }
 window.__llaiRate = function (good, q, text) { if (!cfg.mem) { try { showToast('Agent memory is OFF. Type /memory on so your 👍/👎 can teach the agent.', 'info'); } catch (e) {} return false; } memAns(good, q, text); return true; };
-function memBest(q, type, n) { const qw = wset(q); if (!qw.size) return []; return memGet().filter(e => e.type !== 'note').map(e => { const ew = wset(e.q); let inter = 0; qw.forEach(w => { if (ew.has(w)) inter++; }); return { e, inter, s: inter / Math.max(1, qw.size + ew.size - inter) + (e.type === type ? .15 : 0) + Math.min(e.ok, 5) * .03 }; })
+function memBest(q, type, n) { const qw = wset(q); if (!qw.size) return []; let C = { tab: '', ek: '' }; try { C = skCtx(q); } catch (e) {}
+  return memGet().filter(e => e.type !== 'note').map(e => { const ew = wset(e.q); let inter = 0; qw.forEach(w => { if (ew.has(w)) inter++; });
+    const tabHit = !!(C.tab && e.tab === C.tab), tabMiss = !!(C.tab && e.tab && e.tab !== C.tab), ekHit = !!(C.ek && e.ek === C.ek);   // same tab / item = much better reference
+    return { e, inter, tabHit, s: inter / Math.max(1, qw.size + ew.size - inter) + (e.type === type ? .15 : 0) + (tabHit ? .25 : 0) + (ekHit ? .1 : 0) - (tabMiss ? .1 : 0) + Math.min(e.ok, 5) * .03 }; })
   .filter(x => memScore(x.e) > 0 && x.e.ex && x.inter >= 1 && x.s >= .3).sort((a, b) => b.s - a.s).slice(0, n).map(x => x.e); }
 function typeStat(t) { const a = memGet().filter(e => e.type === t), ok = a.reduce((n, e) => n + e.ok, 0), bad = a.reduce((n, e) => n + e.cancel + e.fail, 0); return { ok, bad, n: ok + bad }; }
 function instrBlock(t) { if (!cfg.instr) return ''; const d = new Date(), st = typeStat(t), hint = st.n >= 4 && st.bad / st.n >= .5 ? ' Users often rejected this kind of answer before: be precise and check details.' : '';
   return '\nNOW: ' + ymd(d) + ' ' + d.toTimeString().slice(0, 5) + '\nTASK TYPE: ' + t + '\nTASK INSTRUCTION: ' + (TI[t] || TI.general) + hint; }
 function memBlock(q, t, n) { if (!cfg.mem) return ''; const big = /explain|guide|how|help|app|code/.test(String(t)), b = memBest(q, t, big ? Math.max(n, 3) : n), qw = wset(q);
-  const notes = memGet().filter(e => e.type === 'note' && e.ex).map(e => { const ew = wset(e.q); let h = 0; qw.forEach(w => { if (ew.has(w)) h++; }); return { e, h }; }).filter(x => x.h >= 1).sort((x, y) => y.h - x.h).slice(0, 3).map(x => x.e);
-  return (notes.length ? '\nTAUGHT FACTS (about this app / code; trust these):\n' + notes.map(e => '• ' + e.ex.slice(0, 260)).join('\n') : '') + (b.length ? '\nPAST SUCCESS (similar requests that worked; copy the style, not the values):\n' + b.map(e => 'User: "' + e.q.slice(0, 90) + '" → ' + e.ex.slice(0, big ? 220 : 110)).join('\n') : ''); }
+  let NC = { tab: '' }; try { NC = skCtx(q); } catch (e) {}
+  const notes = memGet().filter(e => e.type === 'note' && e.ex && !(e.tab && NC.tab && e.tab !== NC.tab)).map(e => { const ew = wset(e.q); let h = 0; qw.forEach(w => { if (ew.has(w)) h++; }); if (e.tab && e.tab === NC.tab) h += 2; return { e, h }; }).filter(x => x.h >= 1).sort((x, y) => y.h - x.h).slice(0, 3).map(x => x.e);
+  return (notes.length ? '\nTAUGHT FACTS (about this app / code; trust these):\n' + notes.map(e => '• ' + e.ex.slice(0, 260)).join('\n') : '') + (b.length ? '\nPAST SUCCESS (similar requests that worked; copy the style, not the values):\n' + b.map(e => (e.tab ? '[' + e.tab + '] ' : '') + 'User: "' + e.q.slice(0, 90) + '" → ' + e.ex.slice(0, big ? 220 : 110)).join('\n') : ''); }
 const isTiny = () => window.LLAI?.active?.tier ? window.LLAI.active.tier === 'tiny' : !(/e2b|e4b|srv|gemma-?4/.test(String((window.LLAI && window.LLAI.activeId) || cfg.eng2 || '').toLowerCase()) || ((window.LLAI && window.LLAI.ctx) || 0) >= 4096);   // small (270M-class) models get a shorter prompt
 function scopeBlock(q, tiny) {
   q = String(q || ''); if (!q) return '';
@@ -18294,12 +18456,12 @@ function showMemory() {
     const tot = Object.values(types).reduce((n, s) => n + s.ok, 0), bad = Object.values(types).reduce((n, s) => n + s.bad, 0);
     root.appendChild(el('div', '', '<b>🧠 Agent memory</b> <small>' + (cfg.mem ? 'ON' : 'OFF') + ' · ' + a.length + ' entries · ' + tot + ' successes · ' + bad + ' rejected/failed' + (tot + bad ? ' · ' + Math.round(tot / (tot + bad) * 100) + '% success' : '') + '. Approved actions, saved items and 👍 answers are kept on this device and shown to the model as short examples. Not training: nothing leaves your device.</small>'));
     const st = Object.entries(types).sort((x, y) => (y[1].ok + y[1].bad) - (x[1].ok + x[1].bad)); if (st.length) root.appendChild(el('div', 'row', '<b>Score by task type</b>' + st.map(([k, s]) => '<small>' + esc(k) + ': ' + s.ok + ' ✅ · ' + s.bad + ' ❌ · ' + Math.round(s.ok / Math.max(1, s.ok + s.bad) * 100) + '%</small>').join('')));
-    a.filter(e => memScore(e) > 0).slice(0, 8).forEach(e => { const r = el('div', 'row', '<b>' + (e.ok >= 3 ? '⭐ ' : '') + esc(e.q.slice(0, 70)) + '</b><small>' + esc(e.type) + (e.act ? ' · ' + esc(e.act) : '') + ' · ✅' + e.ok + (e.cancel || e.fail ? ' ❌' + (e.cancel + e.fail) : '') + ' · ' + esc(fmtT(e.t)) + '</small><small>' + esc(e.ex.slice(0, 120)) + '</small>'), bt = el('div', 'bt'), b = el('button', '', '🗑'); b.type = 'button'; b.onclick = () => { memSet(memGet().filter(x => x.k !== e.k)); render(); }; bt.appendChild(b); r.appendChild(bt); root.appendChild(r); });
+    a.filter(e => memScore(e) > 0).slice(0, 8).forEach(e => { const r = el('div', 'row', '<b>' + (e.ok >= 3 ? '⭐ ' : '') + esc(e.q.slice(0, 70)) + '</b><small>' + (e.tab ? '📍' + esc(e.tab) + ' · ' : '') + esc(e.type) + (e.act ? ' · ' + esc(e.act) : '') + ' · ✅' + e.ok + (e.cancel || e.fail ? ' ❌' + (e.cancel + e.fail) : '') + ' · ' + esc(fmtT(e.t)) + '</small><small>' + esc(e.ex.slice(0, 120)) + '</small>'), bt = el('div', 'bt'), b = el('button', '', '🗑'); b.type = 'button'; b.onclick = () => { memSet(memGet().filter(x => x.k !== e.k)); render(); }; bt.appendChild(b); r.appendChild(bt); root.appendChild(r); });
     const bar = el('div', 'bt'); const mk = (t, fn) => { const b = el('button', '', t); b.type = 'button'; b.onclick = fn; bar.appendChild(b); };
     mk(cfg.mem ? '⏸ Turn off' : '▶ Turn on', () => { cfg.mem = !cfg.mem; SS('memon', cfg.mem ? '1' : '0'); paintQ(); render(); }); mk('📝 Add note', () => { if (memAddNote()) render(); }); mk('⬇️ Export', () => saveFile('life-ledger-ai-memory-' + stamp() + '.json', JSON.stringify(memGet(), null, 1))); mk('🗑 Clear all', () => { if (memGet().length && confirm('Delete all agent memory?')) { memSet([]); render(); } }); root.appendChild(bar); };
   render(); $('llAiLog').scrollTop = 1e9;
 }
-window.LLAIX = { agPick, withSkills, taskType, memBest, memNote, instrBlock, memBlock, skillsBlock, isTiny };   // handy for testing in the browser console
+window.LLAIX = { MCP, skPick, skBuiltins, skCtx, skillsBlock, skCopy, skillNL, skillCmd, skDraft, skGet, agPick, withSkills, taskType, memBest, memNote, instrBlock, memBlock, skillsBlock, isTiny };   // handy for testing in the browser console
 function lastAnswer() { const a = Array.from($('llAiLog').querySelectorAll('.llai-m.ai')).filter(n => !n.classList.contains('llai-plan') && !n.querySelector('.llai-sk')); const n = a[a.length - 1]; return n ? String((n.body || n).innerText || '').trim() : ''; }
 
 /* ===================== v4 ADD-ONS: AI only (rule-based system OFF) · battery saver ===================== */
