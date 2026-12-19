@@ -71,7 +71,7 @@ const userSamp = id => { try { const o = JSON.parse(ls.get('s_' + id) || 'null')
   return { temp: ok(o.temp, 0, 2), k: ok(o.k, 0, 200), p: ok(o.p, 0.05, 1), rp: ok(o.rp, 1, 2) }; } catch { return { temp: null, k: null, p: null, rp: null }; } };
 const effective = (id, think) => { const d = official(id, think), u = userSamp(id); return { temp: u.temp ?? d.temp, k: u.k ?? d.k, p: u.p ?? d.p, rp: u.rp ?? d.rp }; };
 const DIRECT = {};   // picked files that could not be copied into app storage: loaded straight from the file instead
-const S = { id: null, h: null, ctx: 1024, loading: null, busy: false, epoch: 0, net: null, gen: null, feat: {}, key: '', stats: null, thought: '' };
+const S = { runId: 0, tail: null, id: null, h: null, ctx: 1024, loading: null, busy: false, epoch: 0, net: null, gen: null, feat: {}, key: '', stats: null, thought: '' };
 
 /* ───────────── helpers ───────────── */
 function fmtErr(e) {
@@ -648,14 +648,23 @@ async function generate1(messages, o = {}) {
   if (!S.h) throw new Error('AI engine not loaded');
   if (S.busy) throw new Error('Still answering the last question…');
   S.busy = true; S.gen = new AbortController();
-  if (S.tail) { const t = S.tail; S.tail = null; await Promise.race([t, new Promise(r => setTimeout(r, 8000))]); }   // a stopped answer may still be winding down inside the engine
+  if (S.tail) {                       // a stopped answer may still be running inside the engine (e.g. stopped while reading a long prompt)
+    const t = S.tail; S.tail = null; S.tailDone = false;
+    const done = await Promise.race([t.then(() => true), new Promise(r => setTimeout(() => r(false), 1500))]);
+    if (!done) {                      // engine still busy with the abandoned answer: new messages would queue behind it forever -> restart the engine (model file is cached, so it is quick)
+      const id = S.id; S.gen = null; H.status('Stopping the old answer, restarting engine…');
+      try { await close(); await load(id); } catch (e) { S.busy = false; throw new Error('Engine restart after Stop failed: ' + fmtErr(e)); }
+      S.gen = new AbortController();
+    }
+  }
+  const myRun = ++S.runId;
   try {
     const rich = !!S.h.rich, base = o.maxTokens || 160;
     const mt = rich ? Math.min(Math.floor(S.ctx / 2), o.think ? Math.min(2048, base * 4 + 1024) : Math.min(1024, base * 4)) : base;     // E2B may write much longer answers than the 270M models
     const hasTools = !!(o.tools && o.tools.length) || messages.some(x => x.role === 'tool' || x.tool_calls);
     const msgs = hasTools ? fitRaw(messages, S.ctx, mt) : rich ? fitRich(messages, S.ctx, mt) : MODELS[S.id].sys ? fitRich(messages, S.ctx, mt, true) : fit(messages, S.ctx, mt);
     let last = '', lastTh = ''; const sig = S.gen.signal;
-    const genP = S.h.gen(msgs, { onToken: t => { last = t; o.onToken && o.onToken(t); }, onThought: (t, l) => { lastTh = t; o.onThought && o.onThought(t, l); }, think: o.think, media: o.media, json: o.json, tools: o.tools, maxTokens: mt, temp: o.temp, signal: sig });
+    const genP = S.h.gen(msgs, { onToken: t => { if (S.runId !== myRun) return; last = t; o.onToken && o.onToken(t); }, onThought: (t, l) => { if (S.runId !== myRun) return; lastTh = t; o.onThought && o.onThought(t, l); }, think: o.think, media: o.media, json: o.json, tools: o.tools, maxTokens: mt, temp: o.temp, signal: sig });
     const stopP = new Promise(res => { if (sig.aborted) res('S'); else sig.addEventListener('abort', () => res('S'), { once: true }); });
     const r = await Promise.race([genP, stopP]);
     if (r === 'S') { S.tail = genP.catch(() => {}); return String(last || '').trim(); }      // Stop: ready for the next message right away
