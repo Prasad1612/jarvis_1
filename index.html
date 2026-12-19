@@ -14724,6 +14724,10 @@ function humanizeAiJson(raw, label) {
   return lines.join('\n') || t.slice(0, 800);
 }
 /* Some models write their reasoning as plain text inside <thinking>…</thinking> (or <think>/<thought>). Split it out so ONLY the real answer reaches the chat bubble. */
+function partsOf(t, a) {        // splits what the model wrote into kinds of work: thinking, tool call (+ its WHY = plan), question, output
+  const P = {}; if (t) P.think = t; a = String(a || '');
+  if (a) { if (/^\s*CALL\s+\w+/i.test(a)) { const sp = a.split(/\n\s*WHY[:\s]+/i); P.tool = sp[0].trim(); if (sp[1]) P.plan = sp[1].trim(); } else if (/^\s*ASK\s+/i.test(a)) P.ask = a.replace(/^\s*ASK\s+/i, ''); else P.out = a; }
+  return P; }
 function splitThinkTags(full) {
   let s = String(full || '')
     .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
@@ -14762,7 +14766,7 @@ async function streamAI0(build, o = {}) {         // live AI bubble with timer; 
     if (live === false && think.live) thinkDone(); else if (think.live) think.sm.innerHTML = '<span class="dot"></span> Thinking… ' + secs() + 's · ~' + Math.ceil(txt.length / 4) + ' tokens';
     stick(); };
   const thinkDone = () => { if (think && think.live) { think.live = false; think.det.open = false; think.sm.textContent = '🧠 Thought for ' + secs() + 's · ~' + Math.ceil(String(think.bx.textContent || '').length / 4) + ' tokens (tap to read)'; } };
-  let lastLv = 0; const lv = (force) => { if (!o.live) return; const n = Date.now(); if (!force && n - lastLv < 80) return; lastLv = n; const t = joinTh(thNat, thTag); o.live(curAns ? (t ? t + '\n\n— answer —\n' : '') + curAns : t ? '🧠 ' + t : ''); };      // relays thinking + answer to an agent-card step
+  let lastLv = 0; const lv = (force) => { if (!o.live) return; const n = Date.now(); if (!force && n - lastLv < 80) return; lastLv = n; const t = joinTh(thNat, thTag); o.live(partsOf(t, curAns)); };      // relays thinking + answer to an agent-card step
   const tick = setInterval(() => { const th = think && think.live; setSt((th ? 'Thinking… ' : first ? 'Writing… ' : 'Reading your data… ') + secs() + 's' + (!first && window.LLAI && LLAI.prog ? ' · ' + LLAI.prog : '') + '  (⏹ to stop)'); if (th) think.sm.innerHTML = '<span class="dot"></span> Thinking… ' + secs() + 's · ~' + Math.ceil(String(think.bx.textContent || '').length / 4) + ' tokens'; }, 500);
   try {
     const out = await gen(build, { tokens: o.tokens, temp: o.temp, json: o.json, think: wantThink, media: o.media,
@@ -16197,10 +16201,17 @@ function agentCard(title) {
     step: label => { const r = document.createElement('div'), ic = document.createElement('span'), w = document.createElement('div'), hd = document.createElement('div'), bb = document.createElement('b'), pv = document.createElement('span'), ch = document.createElement('span'), pre = document.createElement('pre');
       r.className = 'st run k-' + stepKind(label); ic.className = 'ic'; ic.textContent = '⏳'; hd.className = 'sh'; bb.textContent = label; pv.className = 'pv'; ch.className = 'chev'; ch.textContent = '▸'; hd.append(bb, pv, ch); w.className = 'sw'; w.append(hd, pre); r.append(ic, w); d.appendChild(r); stick();
       hd.onclick = () => { if (r.classList.contains('has')) { r.classList.toggle('open'); } };
-      const fill = (t, cls, sym) => { if (r._lv) { const dd = r._lv.sm2.querySelector('.dot'); if (dd) dd.style.animation = 'none'; r._lv.sm2.querySelector('.lt').textContent = 'Live text (tap to open / hide)'; r._lv.dt.open = false; } const txt = String(t == null ? '' : t).trim(); r.classList.remove('run'); r.classList.add(cls); ic.textContent = sym; if (txt) { pre.textContent = txt.slice(0, 20000); pv.textContent = txt.split('\n')[0].slice(0, 90); r.classList.add('has'); } return txt; };
-      return { lab: t => { bb.textContent = t; }, live: t => { const x = String(t || ''); if (!x) return; const th = /^🧠/.test(x);   /* a collapsible 🧠 bubble (same look as the chat thinking bubble): tap its title to hide / open; works for every model */
-        if (!r._lv) { const dt = document.createElement('details'), sm2 = document.createElement('summary'), bx = document.createElement('div'); dt.className = 'llai-think'; dt.open = true; sm2.innerHTML = '<span class="dot"></span> <span class="lt">Live</span>'; dt.append(sm2, bx); w.insertBefore(dt, pre); r._lv = { dt, sm2, bx }; r.classList.add('has', 'open'); }
-        r._lv.sm2.querySelector('.lt').textContent = th ? 'Thinking…' : 'Writing…'; r._lv.bx.textContent = x.replace(/^🧠\s*/, '').slice(-4000); r._lv.bx.scrollTop = 1e9; pv.textContent = (th ? '🧠 ' : '✍️ ') + x.slice(-70).replace(/\s+/g, ' '); stick(); }, ok: t => { fill(t, 'ok', '✓'); stick(); }, fail: t => { if (fill(t, 'bad', '✗')) r.classList.add('open'); stick(); } }; }
+      const fill = (t, cls, sym) => { if (r._lp) Object.values(r._lp).forEach(q => { const dd = q.sm2.querySelector('.dot'); if (dd) dd.style.animation = 'none'; const lt = q.sm2.querySelector('.lt'); lt.textContent = lt.textContent.replace(/…$/, ''); q.dt.open = q.k === 'out' || q.k === 'tool' || q.k === 'ask'; }); if (r._lv) { const dd = r._lv.sm2.querySelector('.dot'); if (dd) dd.style.animation = 'none'; r._lv.sm2.querySelector('.lt').textContent = 'Live text (tap to open / hide)'; r._lv.dt.open = false; } const txt = String(t == null ? '' : t).trim(); r.classList.remove('run'); r.classList.add(cls); ic.textContent = sym; if (txt) { pre.textContent = txt.slice(0, 20000); pv.textContent = txt.split('\n')[0].slice(0, 90); r.classList.add('has'); } return txt; };
+      return { lab: t => { bb.textContent = t; }, live: parts => {      /* one bubble per kind of AI work, each streaming live: 🧠 thinking · 📋 plan / reason · 🔧 tool call · ❓ question · ✍️ output */
+        if (typeof parts === 'string') parts = /^🧠/.test(parts) ? { think: parts.replace(/^🧠\s*/, '') } : { out: parts };
+        const ORDER = ['think', 'plan', 'tool', 'ask', 'out'], META = { think: ['🧠', 'Thinking'], plan: ['📋', 'Plan / reason'], tool: ['🔧', 'Tool call'], ask: ['❓', 'Needs your input'], out: ['✍️', 'Output'] };
+        r._lp = r._lp || {}; const last = ORDER.filter(k => parts && parts[k]).pop(); if (!last) return; r.classList.add('has', 'open');
+        ORDER.forEach(k => { const x = String((parts && parts[k]) || ''); if (!x) return; let q = r._lp[k];
+          if (!q) { const dt = document.createElement('details'), sm2 = document.createElement('summary'), bx = document.createElement('div'); dt.className = 'llai-think'; dt.open = true; sm2.innerHTML = '<span class=\"dot\"></span> <span class=\"lt\"></span>'; dt.append(sm2, bx);
+            let ref = pre; for (const k2 of ORDER.slice(ORDER.indexOf(k) + 1)) if (r._lp[k2]) { ref = r._lp[k2].dt; break; } w.insertBefore(dt, ref); q = r._lp[k] = { k, dt, sm2, bx }; }
+          const on = k === last; q.sm2.querySelector('.lt').textContent = META[k][0] + ' ' + META[k][1] + (on ? '…' : ''); const dd = q.sm2.querySelector('.dot'); if (dd) dd.style.animation = on ? '' : 'none';
+          q.bx.textContent = x.slice(-4000); q.bx.scrollTop = 1e9; });
+        pv.textContent = META[last][0] + ' ' + String(parts[last]).slice(-70).replace(/\s+/g, ' '); stick(); }, ok: t => { fill(t, 'ok', '✓'); stick(); }, fail: t => { if (fill(t, 'bad', '✗')) r.classList.add('open'); stick(); } }; }
   };
 }
 
@@ -16368,7 +16379,7 @@ const MCP = (() => {
   const exLines = ek => { const S = SAMPLE[ek], E = ENT[ek]; if (!S) return ''; return `Action: add\nItem: ${ek}\n` + Object.entries(S.f).map(([k, v]) => { const f = E.f.find(x => x.k === k); return cap1(f ? f.l : k) + ': ' + (Array.isArray(v) ? v.join(', ') : v); }).join('\n'); };
   async function callModel(sys, user, js, tokens, temp, live) {
     let out = ''; setBusyUI(true); setSt('Understanding your request…');
-    let th = '', ans = ''; const paint = () => { if (live) live(ans ? (th ? th + '\n\n— answer —\n' : '') + ans : th ? '🧠 ' + th : ''); };      // agent step box: the model's thinking first, then its answer under it
+    let th = '', ans = ''; const paint = () => { if (live) live(partsOf(th, ans)); };      // agent step box: the model's thinking first, then its answer under it
     try { out = await gen(() => [{ role: 'system', content: redact(sys) }, { role: 'user', content: redact(user).slice(0, 360) }], { tokens, temp: temp == null ? .1 : temp, json: js, think: live ? !!cfg.think : undefined, onChunk: live ? (full => { const sp = splitThinkTags(String(full || '')); if (sp.tagged) { if (sp.think) th = sp.think; ans = sp.answer; } else ans = String(full || ''); paint(); }) : undefined, onThought: live ? ((t, l) => { th = String(t || ''); paint(); }) : undefined }); } catch (e) { setSt('Model error: ' + fmtErr(e)); } finally { setBusyUI(false); } setReady(); return out;
   }
   function planCard(title, rows, foot, src) {
