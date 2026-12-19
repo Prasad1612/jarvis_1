@@ -16289,6 +16289,7 @@ const MCP = (() => {
   const lbl = (n, a) => (LBL[n] || n) + (a && a.tab ? ' · ' + tabLabel(nTab(a.tab)) : a && a.entity ? ' · ' + nEnt(a.entity) : '');
   const FORMAT = '\nFORMAT: line 1 = a one-line verdict. Then "Going well:" and "Fix this week:" using the FINDINGS. Then "Next steps:" with 3 short actions. Use only the numbers given.';
   async function ask(q, mode, K, ctx) {
+    try { window.__llaiRoute = { q: String(q || ''), tab: (ctx && ctx.D && ctx.D.tab) || K.tab || '', ek: (ctx && ctx.D && ctx.D.entity) || K.ek || '', kind: K.kind || '', mode: !K.data ? 'chat' : (K.kind === 'mentor' ? 'mentor' : 'agent'), ai: String(aiName() || '').slice(0, 24), t: Date.now() }; } catch (e) {}   // so a later 👍/👎 knows: plain chat or agent, which tab, which model
     const M = MODES[mode] || MODES.normal, cq = redact(q).slice(0, 500), hist = histForAI(mode, false), t0 = Date.now();
     const card = ctx?.card || agentCard('Agent · reading your message'), s0 = card.step('Understand request');
     s0.ok({ general: 'General question', read: 'Question about your saved data', analysis: 'Performance / review question', mentor: K.data ? 'Mentor request using your data' : 'Mentor request (general knowledge)' }[K.kind] + (K.data ? '' : '\n→ no tab or page data is sent to the AI, only your words'));
@@ -16796,6 +16797,7 @@ const MCP = (() => {
     return { scope: 'page', need, tab, entity, tools: M.tools, ask: M.ask, why: `they differ → ${need} on your ${tab ? tabLabel(tab) : 'saved'} data` };
   }
   const CHIT = /^(?:(?:hi+|hai+|hello+|hey+|heya|yo|namaste|vanakkam|good\s*(?:morning|afternoon|evening|night)|thanks?(?:\s*you)?|thank\s*you|ok(?:ay)?|cool|nice|great|bye|how are you|who are you|what can you do)[\s,.!?…]*)+$/i;   // "Hai, hello.." and "hi hello!" count as small talk too
+  window.__llaiChit = CHIT;                                          // shared with handle(): small talk must never reach the rules, the rewrite step or a create-plan
   /* ---------- double-check gate: the rules (router) and the AI each guess what you mean; if they disagree or nothing is clear, YOU confirm before the AI acts ---------- */
   const NEED_TXT = { task: 'create / edit / copy / delete something', analysis: 'read and analyse my saved data', both: 'read my data, then change something', chat: 'just talk (no saved data)', guide: 'explain how the app works', mentor: 'coach me from my past entries' };
   const descD = d => !d || d.scope === 'general' ? '💬 a general question (do not use my saved data)' : ((d.need === 'task' || d.need === 'both') ? '🛠 ' : '📖 ') + (NEED_TXT[d.need] || d.need) + (d.tab ? ' · ' + tabLabel(d.tab) + ' tab' : '') + (d.entity && ENT[d.entity] ? ' · ' + ENT[d.entity].n : '');
@@ -16821,7 +16823,7 @@ const MCP = (() => {
   }
   async function agent(q, mode, K0, force) {
     const card = agentCard('Agent · understanding your message'), K = K0 || mcpClassify(q), S = sysGuess(K), t0 = Date.now();
-    if (CHIT.test(String(q).trim()) && !K0) return ask(q, mode, { kind: 'general', data: false, ek: null, tab: null }, { card });      // small talk: no router call (saves a whole model run)
+    if (CHIT.test(String(q).trim())) return ask(q, mode, { kind: 'general', data: false, ek: null, tab: null }, { card });      // small talk: no router call (saves a whole model run)
     if (cfg.sysoff) card.step('AI only mode').ok('Rule-based system is OFF: the AI model decides what to read, create, edit, delete or explain. You only give the final approval.'); else card.step('System guess (rules + keywords)').ok(fmtG(S));
     let Dm = null;                                                                          // Decision Maker (EmbeddingGemma, single forward pass, calibrated)
     if (BRAIN.dmReady() && !cfg.sysoff) { const sd = card.step('Decision Maker (EmbeddingGemma · no decoding)'); try { Dm = await BRAIN.dmGuess(q); sd.ok(fmtG(Dm) + `\nconfidence ${Math.round(Dm.conf * 100)}%`); } catch (e) { sd.fail(String(e.message || e).slice(0, 160)); } }
@@ -16995,6 +16997,7 @@ async function handle0(text, opt) {
   // 1) explicit AI: "/gemma ...", "/g ...", "gemma ...", "ai ...": always answered by the model, never by rules
   { const sn = !cfg.talk && (text.match(/^(?:please\s+)?(create|add|new|make|edit|update|modify|change|copy|duplicate|clone|delete|remove)\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:ai\s+|agent\s+)?skill\b\s*(?:called\s+|named\s+)?([\s\S]*)$/i)); if (sn) return skillNL(sn[1], sn[2]); if (/^\/confirm\b/i.test(text)) { const w = text.replace(/^\/confirm\s*/i, '').toLowerCase(); if (/^(off|0|no)$/.test(w)) SS('confirm', '0'); else if (/^(on|1|yes)$/.test(w)) SS('confirm', '1'); return say('🤔 Double-check is ' + (LS('confirm') === '0' ? 'OFF' : 'ON (I ask you when the rules and the AI disagree, or when I cannot tell what to change)') + '. Use /confirm on or /confirm off.', 'sys'); }
   if (!cfg.talk && /^(?:show|list|open)\s+(?:my\s+)?(?:ai\s+)?skills$/i.test(text)) return showSkills(); }
+  if (window.__llaiChit && !/^\//.test(text) && window.__llaiChit.test(text.trim())) { curQ = text; return askLoad(() => runAI(text, cfg.mode, true), 'This goes to the AI model (' + MODES[cfg.mode].name + ').'); }   // small talk ("Hello", "Hai, hello..", "thanks") is only ever a chat: never a rule, an "Understood as" rewrite or a create-entry plan, even with the Money tab open. Placed after /help so "what can you do" still shows the help text
   curQ = text; { const xs = extraSlash(text); if (xs) return xs; } if (!cfg.sysoff && batchTasks(text, false)) return;
   let ask = null, mode = cfg.mode, m, aiOnlyAsk = false, forceAI = false;
   if ((m = text.match(/^\/([\w?]+)\s*([\s\S]*)$/))) {
@@ -18409,21 +18412,27 @@ const wset = s => new Set(String(s).toLowerCase().replace(/[^a-z0-9\u0900-\u097f
 try { if (localStorage.getItem('ll_ai_memfix1') !== '1') { const a0 = lsJ(MEM_K, []); if (Array.isArray(a0)) lsW(MEM_K, a0.filter(e => e && (e.type === 'note' || e.act === 'answer'))); localStorage.setItem('ll_ai_memfix1', '1'); } } catch (e) {}
 let memLast = { k: '', o: '', t: 0 };
 function memNote(out, i) {
-  if (!cfg.mem || !i || !i.rated) return;      // ONLY an explicit 👍 / 👎 (long-press menu, /good, /bad) is saved: approvals, auto-checks and errors no longer count const q = redact(String(i.q || curQ || lastReq || lastQ || '')).replace(/\s+/g, ' ').trim().slice(0, 140);
+  if (!cfg.mem || !i || !i.rated) return;      // ONLY an explicit 👍 / 👎 (long-press menu, /good, /bad) is saved: approvals, auto-checks and errors no longer count
+  const q = redact(String(i.q || curQ || lastReq || lastQ || '')).replace(/\s+/g, ' ').trim().slice(0, 140);
   if (!q || /^\/(history|hist|memory|mem|good|bad|skills?|notify|alerts?|agent|auto|steps?)\b/i.test(q) || /^(yes|no|ok|okay|undo|stop)$/i.test(q)) return;
-  const type = i.type || taskType(q), key = type + '|' + String(i.act || '') + '|' + q.toLowerCase().slice(0, 60); if (memLast.k === key && memLast.o === out && Date.now() - memLast.t < 2500) return; memLast = { k: key, o: out, t: Date.now() };
+  const type = i.type || taskType(q), key = type + '|' + String(i.act || '') + (i.tag && i.tag.tab ? '|' + i.tag.tab : '') + '|' + q.toLowerCase().slice(0, 60); if (memLast.k === key && memLast.o === out && Date.now() - memLast.t < 2500) return; memLast = { k: key, o: out, t: Date.now() };
   const a = memGet(); let e = a.find(x => x.k === key); if (!e) { e = { k: key, q, ...memTag(q), type, act: String(i.act || '').slice(0, 40), ex: '', ok: 0, cancel: 0, fail: 0, t: 0, first: Date.now() }; a.unshift(e); }
-  e[out] = (e[out] || 0) + 1; e.t = Date.now(); if (out === 'ok' && i.ex) e.ex = redact(String(i.ex)).replace(/\s+/g, ' ').trim().slice(0, 260); if (out === 'cancel' && i.bx) e.bx = redact(String(i.bx)).replace(/\s+/g, ' ').trim().slice(0, 260); memSet(a);
+  if (i.tag) Object.assign(e, i.tag); e[out] = (e[out] || 0) + 1; e.t = Date.now(); if (out === 'ok' && i.ex) e.ex = redact(String(i.ex)).replace(/\s+/g, ' ').trim().slice(0, 260); if (out === 'cancel' && i.bx) e.bx = redact(String(i.bx)).replace(/\s+/g, ' ').trim().slice(0, 260); memSet(a);
 }
 function memChoice(text, opts, i) { if (!opts || opts.length < 2 || !/^✅/.test(opts[0].label)) return; const t = String(text || '').split('\n'); memNote(i === 0 ? 'ok' : 'cancel', { act: t[0].replace(/[^\w\s]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 3).join(' '), ex: t.slice(0, 3).join(' · ').replace(/^[⚠️📋\s]+/, '') }); }
-function memAns(good, q, text) { memNote(good ? 'ok' : 'cancel', { rated: true, q, type: taskType(q), act: 'answer', ex: good ? String(text || '').replace(/\s+/g, ' ').slice(0, 260) : '', bx: good ? '' : String(text || '').replace(/\s+/g, ' ').slice(0, 260) }); try { showToast(good ? '👍 Saved to Helpful memory' : '👎 Saved to Not helpful memory (the AI will avoid it)', good ? 'success' : 'info'); } catch (e) {} }
+function memAns(good, q, text) { const nz = x => String(x || '').toLowerCase().replace(/[^a-z0-9\u0900-\u097f ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40), R = window.__llaiRoute, same = !!(R && nz(R.q) === nz(q));
+  let type = taskType(q); if (same && R.tab && type === 'general') { try { type = grpOf(R.tab + ' ' + q); } catch (e) {} }
+  const tag = same ? { tab: R.tab, ek: R.ek, kind: R.kind, mode: R.mode, ai: R.ai } : { ...memTag(q), mode: '', ai: String(aiName() || '').slice(0, 24) };
+  memNote(good ? 'ok' : 'cancel', { rated: true, q, type, tag, act: 'answer', ex: good ? String(text || '').replace(/\s+/g, ' ').slice(0, 260) : '', bx: good ? '' : String(text || '').replace(/\s+/g, ' ').slice(0, 260) }); try { showToast(good ? '👍 Saved to Helpful memory' : '👎 Saved to Not helpful memory (the AI will avoid it)', good ? 'success' : 'info'); } catch (e) {} }
 window.__llaiRate = function (good, q, text) { if (!cfg.mem) { try { showToast('Agent memory is OFF. Type /memory on so your 👍/👎 can teach the agent.', 'info'); } catch (e) {} return false; } memAns(good, q, text); return true; };
-function memBest(q, type, n) { const qw = wset(q); if (!qw.size) return []; let C = { tab: '', ek: '' }; try { C = skCtx(q); } catch (e) {}
+const memNorm = x => String(x || '').toLowerCase().replace(/[^a-z0-9\u0900-\u097f ]+/g, ' ').replace(/\s+/g, ' ').trim();
+function memBest(q, type, n) { const qw = wset(q); if (!qw.size) return memGet().filter(e => e.type !== 'note' && e.ex && memScore(e) > 0 && memNorm(e.q) === memNorm(q)).slice(0, n);   // greetings ("hi", "hai") are too short for word matching: use exact text
+  let C = { tab: '', ek: '' }; try { C = skCtx(q); } catch (e) {}
   return memGet().filter(e => e.type !== 'note').map(e => { const ew = wset(e.q); let inter = 0; qw.forEach(w => { if (ew.has(w)) inter++; });
     const tabHit = !!(C.tab && e.tab === C.tab), tabMiss = !!(C.tab && e.tab && e.tab !== C.tab), ekHit = !!(C.ek && e.ek === C.ek);   // same tab / item = much better reference
     return { e, inter, tabHit, s: inter / Math.max(1, qw.size + ew.size - inter) + (e.type === type ? .15 : 0) + (tabHit ? .25 : 0) + (ekHit ? .1 : 0) - (tabMiss ? .1 : 0) + Math.min(e.ok, 5) * .03 }; })
   .filter(x => memScore(x.e) > 0 && x.e.ex && x.inter >= 1 && x.s >= .3).sort((a, b) => b.s - a.s).slice(0, n).map(x => x.e); }
-function memBad(q, n) { const qw = wset(q); if (!qw.size) return []; return memGet().filter(e => e.type !== 'note' && e.bx && e.cancel > 0 && e.ok === 0).map(e => { const ew = wset(e.q); let inter = 0; qw.forEach(w => { if (ew.has(w)) inter++; }); return { e, inter, s: inter / Math.max(1, qw.size + ew.size - inter) }; }).filter(x => x.inter >= 1 && x.s >= .3).sort((a, b) => b.s - a.s).slice(0, n).map(x => x.e); }
+function memBad(q, n) { const qw = wset(q); if (!qw.size) return memGet().filter(e => e.type !== 'note' && e.bx && e.cancel > 0 && e.ok === 0 && memNorm(e.q) === memNorm(q)).slice(0, n); return memGet().filter(e => e.type !== 'note' && e.bx && e.cancel > 0 && e.ok === 0).map(e => { const ew = wset(e.q); let inter = 0; qw.forEach(w => { if (ew.has(w)) inter++; }); return { e, inter, s: inter / Math.max(1, qw.size + ew.size - inter) }; }).filter(x => x.inter >= 1 && x.s >= .3).sort((a, b) => b.s - a.s).slice(0, n).map(x => x.e); }
 function typeStat(t) { const a = memGet().filter(e => e.type === t), ok = a.reduce((n, e) => n + e.ok, 0), bad = a.reduce((n, e) => n + e.cancel + e.fail, 0); return { ok, bad, n: ok + bad }; }
 function instrBlock(t) { if (!cfg.instr) return ''; const d = new Date(), st = typeStat(t), hint = st.n >= 4 && st.bad / st.n >= .5 ? ' Users often rejected this kind of answer before: be precise and check details.' : '';
   return '\nNOW: ' + ymd(d) + ' ' + d.toTimeString().slice(0, 5) + '\nTASK TYPE: ' + t + '\nTASK INSTRUCTION: ' + (TI[t] || TI.general) + hint; }
@@ -18447,11 +18456,11 @@ function scopeBlock(q, tiny) {
   return '\n' + sc + (role && !tiny ? '\n' + role : '') + (tiny && role ? '\n' + role.split('.')[0] + '.' : '');
 }
 function withSkills(messages, o) {
-  if (cfg.talk) return messages;
-  if (o && (o.json || (o.tokens && o.tokens < 150))) return messages;
+  if (o && o.json) return messages;
+  const light = !!(cfg.talk || (o && o.tokens && o.tokens < 150));      // Just-talk / Quick: no skills or instructions, but your 👍/👎 memory still applies
   const users = messages.filter(m => m.role === 'user'), q = curQ || (users.length ? String(users[users.length - 1].content || '').slice(-400) : ''); let blk = '';
-  try { const t = taskType(q), tiny = isTiny(); blk = instrBlock(t) + scopeBlock(q, tiny) + memBlock(q, t, tiny ? 1 : 2) + skillsBlock(q); markSkills(); } catch (e) {}
-  if (!blk) return messages; const i = messages.findIndex(m => m.role === 'system'); if (i >= 0 && /\nNOW: |SKILLS \(follow/.test(String(messages[i].content))) return messages;
+  try { const t = taskType(q), tiny = isTiny(); blk = light ? memBlock(q, t, 1) : instrBlock(t) + scopeBlock(q, tiny) + memBlock(q, t, tiny ? 1 : 2) + skillsBlock(q); if (!light) markSkills(); } catch (e) {}
+  if (!blk) return messages; const i = messages.findIndex(m => m.role === 'system'); if (i >= 0 && /\nNOW: |SKILLS \(follow|PAST SUCCESS|NOT HELPFUL/.test(String(messages[i].content))) return messages;
   if (i < 0) return [{ role: 'system', content: blk.trim() }, ...messages]; return messages.map((m, k) => k === i ? { ...m, content: String(m.content) + blk } : m);
 }
 function showMemory() {
@@ -18465,7 +18474,7 @@ function showMemory() {
         + '<span title="' + s.ok + ' ok · ' + s.bad + ' failed" style="display:flex;height:6px;border-radius:99px;overflow:hidden;background:rgba(127,127,127,.22)"><i style="width:' + (s.ok / n * 100) + '%;background:' + pk + '"></i><i style="width:' + (s.bad / n * 100) + '%;background:#ef4444"></i></span>'
         + '<span style="text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums">' + s.ok + ' ✅ ' + s.bad + ' ❌</span><b style="text-align:right;font-variant-numeric:tabular-nums">' + pc + '%</b></div>'; }).join('')));
 const mkRow = (e, kind) => { const good = kind === 'good', cnt = good ? '👍' + e.ok : kind === 'bad' ? '👎' + (e.cancel + e.fail) : '📝 note', body = kind === 'bad' ? (e.bx || '') : (e.ex || '');
-      const r = el('div', 'row', '<b>' + (good && e.ok >= 3 ? '⭐ ' : '') + esc(e.q.slice(0, 70)) + '</b><small>' + (e.tab ? '📍' + esc(e.tab) + ' · ' : '') + (kind === 'note' ? '' : esc(e.type) + ' · ') + cnt + ' · ' + esc(fmtT(e.t)) + '</small><small>' + esc(body.slice(0, 120)) + '</small>'), bt = el('div', 'bt');
+      const r = el('div', 'row', '<b>' + (good && e.ok >= 3 ? '⭐ ' : '') + esc(e.q.slice(0, 70)) + '</b><small>' + (kind === 'note' ? '' : (e.mode === 'chat' ? '💬 chat · ' : e.mode ? '🧩 ' + esc(e.mode) + ' · ' : '') + (e.tab ? '📍' + esc(e.tab) + ' · ' : '') + esc(e.type) + ' · ' + (e.ai ? '🤖 ' + esc(e.ai) + ' · ' : '')) + cnt + ' · ' + esc(fmtT(e.t)) + '</small><small>' + esc(body.slice(0, 120)) + '</small>'), bt = el('div', 'bt');
       if (kind !== 'note') { const fl = el('button', '', good ? '👎' : '👍'); fl.type = 'button'; fl.title = good ? 'Move to Not helpful' : 'Move to Helpful';
         fl.onclick = () => { const b = memGet(), x = b.find(z => z.k === e.k); if (!x) return; if (good) { x.cancel += x.ok; x.ok = 0; x.bx = x.ex || x.bx || ''; x.ex = ''; } else { x.ok += x.cancel + x.fail; x.cancel = 0; x.fail = 0; x.ex = x.bx || x.ex || ''; x.bx = ''; } memSet(b); render(); }; bt.appendChild(fl); }
       const dl = el('button', '', '🗑'); dl.type = 'button'; dl.title = 'Delete'; dl.onclick = () => { memSet(memGet().filter(x => x.k !== e.k)); render(); }; bt.appendChild(dl); r.appendChild(bt); return r; };
@@ -18530,7 +18539,7 @@ function paintX() {
 const C2K = { audit: 'll_ai_audit', style: 'll_ai_style', seen: 'll_ai_tmpseen' };
 const c2J = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? d : v; } catch (e) { return d; } };
 const c2W = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
-function c2Tier() { try { const t = BRAIN.tier(); return t === 'mid' ? 'mid' : t === 'small' ? 'small' : 'tiny'; } catch (e) { return 'tiny'; } }   // tiny = Gemma 3 270M · small = Qwen3 0.6B · mid = Gemma 4 E2B
+function c2Tier() { try { const t = (window.LLBRAIN || BRAIN).tier(); return t === 'mid' ? 'mid' : t === 'small' ? 'small' : 'tiny'; } catch (e) { return 'tiny'; } }   // tiny = Gemma 3 270M · small = Qwen3 0.6B · mid = Gemma 4 E2B
 
 /* ---------- 1) 🛡 approval firewall ---------- */
 const C2A = { until: 0, why: '' };
