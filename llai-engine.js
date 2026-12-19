@@ -354,6 +354,7 @@ const ADAPT = {
     const fam = m.fam || '';
     return { ctx, feat: { think: !!m.think, tools: m.tools === 'native' }, rich: !!m.rich, close() { try { w.exit(); } catch {} },
       async gen(msgs, o) {
+        if (o.json && o.think && m.think === 'native' && !(o.tools && o.tools.length)) o = { ...o, json: false, _soft: true };      // Think ON in an agent step: a JSON grammar cannot think, so ask for JSON in words instead; the caller parses it loosely
         let part = '', reason = '';
         const tools = (o.tools && o.tools.length && m.tools === 'native') ? o.tools : null;
         const think = !!(o.think && m.think && !o.json && !tools), native = think && m.think === 'native', open = think && fam === 'qwen35', tc = [];
@@ -362,7 +363,7 @@ const ADAPT = {
         const E = effective(m.id, think), plain = !tools && !o.json;       // chat uses the model's official values (or your Settings); the JSON planner and tool calls keep a low, tight temperature
         if (think && !native) return shape(await thinkTwoStep(w, m, msgs, o, effective(m.id, false), P), o, false, true);      // Granite / LFM2.5: plan first, then answer
         const temp = plain ? E.temp : tools ? Math.min(o.temp == null ? 0.2 : o.temp, 0.3) : (o.temp == null ? Math.min(E.temp, 0.4) : o.temp);
-        const req = { messages: msgs, max_tokens: (o.maxTokens || 256) + (think ? P.extraThink : 0), stream: true, temperature: temp, top_k: E.k, top_p: E.p,
+        const req = { messages: msgs, max_tokens: (o.maxTokens || 256) + (think ? P.extraThink + (o._soft ? 400 : 0) : 0), stream: true, temperature: temp, top_k: E.k, top_p: E.p,
           return_progress: true,                                       // prompt_progress chunks while the prompt is read: shown in the UI so a slow phone does not look frozen
           chat_template_kwargs: { enable_thinking: native },           // the model's OWN template decides how thinking is switched (Qwen3 / Qwen3.5)
           reasoning_format: 'none',                                    // keep <think>…</think> in the text so shape() can show it in the thinking box
