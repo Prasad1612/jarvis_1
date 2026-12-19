@@ -1571,6 +1571,10 @@ body.light-theme .dy-desk{background:radial-gradient(ellipse at 50% 0%,#d9bd93 0
 .llai-in button{min-width:38px;height:38px;font-size:16px}
 #llAiGo{background:var(--accent);border-color:var(--accent);color:#fff}
 #llAiGo.stop{background:var(--red);border-color:var(--red)}
+#llAi.llai-nomrow .llai-mrow{display:none!important}
+#llAi .llai-mrow{display:flex;align-items:center;gap:8px;margin:6px 12px 0;font-size:12px;color:var(--text2)}
+#llAi .llai-mrow button{flex:0 0 auto;width:36px;height:34px;border-radius:10px;border:1px solid var(--border);background:var(--bg3);color:var(--text);cursor:pointer;font-size:15px;padding:0}
+#llAi .llai-mrow select{flex:1;min-width:0;background:var(--bg3);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:6px 8px;font:inherit;font-size:12px}
 .llai-chips{display:flex;gap:6px;padding:4px 12px 8px;overflow-x:auto;flex-wrap:nowrap;flex:0 0 auto;align-items:center;justify-content:center;scrollbar-width:none}.llai-chips::-webkit-scrollbar{display:none}
 .llai-chips{flex-wrap:wrap!important;overflow:visible!important;justify-content:center!important}
 .llai-chips button{flex:0 0 auto;white-space:nowrap;font-size:11px;line-height:1.2;height:28px;display:inline-flex;align-items:center;gap:4px;padding:0 10px;border-radius:999px;background:var(--bg3);border:1px solid var(--border);color:var(--text2);cursor:pointer}
@@ -14694,8 +14698,8 @@ async function gen(build, o = {}) {              // one place that talks to the 
     return out;
   } finally { busy = false; idle(); }
 }
-function stopAI(user = true) { stopped = true; if (user) userStopped = true; try { gemAbort?.abort(); } catch (e) {} try { window.__nativeLLMChunk && window.__nativeLLMChunk('', true); } catch (e) {}   /* native engine may never call back after cancel: release its promise so busy cannot get stuck */ try { window.LLAI?.abort(); } catch (e) {} try { window.NativeLLM?.cancel?.(); } catch (e) {} setSt('Stopping…'); }
-const setBusyUI = on => { const b = $('llAiGo'); if (b) { b.textContent = on ? '⏹' : '➤'; b.classList.toggle('stop', on); b.title = on ? 'Stop' : 'Send'; } };
+function stopAI(user = true) { stopped = true; if (user) userStopped = true; try { gemAbort?.abort(); } catch (e) {} try { window.__nativeLLMChunk && window.__nativeLLMChunk('', true); } catch (e) {}   /* native engine may never call back after cancel: release its promise so busy cannot get stuck */ try { window.LLAI?.abort(); } catch (e) {} try { window.NativeLLM?.cancel?.(); } catch (e) {} try { expire(); } catch (e) {} if (user) { const gb = $('llAiGo'); if (gb) { gb.textContent = '➤'; gb.classList.remove('stop'); gb.title = 'Send'; } setSt('⏹ Stopped'); } else setSt('Stopping…'); }
+const setBusyUI = on => { on = on || (reqDepth > 0 && !userStopped); const b = $('llAiGo'); if (b) { b.textContent = on ? '⏹' : '➤'; b.classList.toggle('stop', on); b.title = on ? 'Stop' : 'Send'; } };
 const bigModel = () => useGem() || window.LLAI?.activeId === 'e2b' || window.LLAI?.activeId === 'e2bg' || window.LLAI?.activeId === 'srv';
 const loopy = (full, tokens) => { const L = String(full).split('\n').map(x => x.trim().toLowerCase()).filter(x => x.length > 3), c = {}; for (const x of L) { c[x] = (c[x] || 0) + 1; if (c[x] >= 3) return true; }
   return full.length > (bigModel() ? 24000 : Math.max(600, (tokens || 160) * 7)); };      // small models can loop forever (and the native Android engine ignores the token limit): cut repeats and runaway length
@@ -14876,6 +14880,7 @@ const attempt = fn => { try { return fn(); } catch (e) { try { memNote('fail', {
 let multiKeep = false;   // true while several requests run from one message: their approval cards all stay open
 function expire() { if (pending) { pending.d._done = true; pending.row.innerHTML = '<i>(expired)</i>'; pending = null; } }
 function choice(text, opts, src = 'rule', danger = false) {
+  if (userStopped && reqDepth > 0) return;               // ⏹ was pressed: no new confirmation card
   if (!multiKeep) expire(); const d = bubble(text, 'ai', src), row = document.createElement('div'); row.className = 'llai-btns' + (danger ? '' : '');
   const settle = i => { if (d._done) return; d._done = true; if (pending && pending.d === d) pending = null; row.innerHTML = '<i>' + esc(opts[i].label) + '</i>'; try { memChoice(text, opts, i); } catch (e) {} opts[i].fn(); };
   opts.forEach((o, i) => { const b = document.createElement('button'); b.textContent = o.label; if (danger && i === 0) b.className = 'danger'; b.onclick = () => settle(i); row.appendChild(b); });
@@ -16268,7 +16273,7 @@ const MCP = (() => {
     weekReview.last = last;
     return `LAST 7 DAYS (${f1} to ${d1}) vs PREVIOUS 7\nFINDINGS:\n` + F.map(x => '- ' + x).join('\n') + '\nNUMBERS:\n' + L.join('\n');
   }
-  const run = (n, a) => { const t = T[n]; if (!t) return `Unknown tool "${n}". Tools: ${Object.keys(T).filter(k => T[k].g !== 'act').join(', ')}`; if (!toolOn(n)) return `TOOL OFF: "${n}" is turned off in 🔧 MCP settings.`;
+  const run = (n, a) => { if (userStopped && reqDepth > 0) return 'BLOCKED: stopped by you.'; const t = T[n]; if (!t) return `Unknown tool "${n}". Tools: ${Object.keys(T).filter(k => T[k].g !== 'act').join(', ')}`; if (!toolOn(n)) return `TOOL OFF: "${n}" is turned off in 🔧 MCP settings.`;
     try { const v = t.run(a || {}); return v && typeof v.then === 'function' ? v.then(x => String(x), er => 'Tool error: ' + String(er && er.message || er)) : String(v); } catch (e) { const m = String(e.message || e); return m.startsWith('BLOCKED') ? m : 'Tool error: ' + m; } };
   const manifest = () => '🔧 MCP tools (tap 🔧 MCP to turn them on or off)\n' + Object.entries(T).map(([n, t]) => `${toolOn(n) ? '✅' : '⛔'} ${t.ic} ${n}: ${t.d}`).join('\n');
   function starters(K, q) {
@@ -16289,6 +16294,7 @@ const MCP = (() => {
   const lbl = (n, a) => (LBL[n] || n) + (a && a.tab ? ' · ' + tabLabel(nTab(a.tab)) : a && a.entity ? ' · ' + nEnt(a.entity) : '');
   const FORMAT = '\nFORMAT: line 1 = a one-line verdict. Then "Going well:" and "Fix this week:" using the FINDINGS. Then "Next steps:" with 3 short actions. Use only the numbers given.';
   async function ask(q, mode, K, ctx) {
+    if (userStopped) { try { ctx && ctx.card && ctx.card.finish('Stopped'); } catch (e) {} return true; }
     try { window.__llaiRoute = { q: String(q || ''), tab: (ctx && ctx.D && ctx.D.tab) || K.tab || '', ek: (ctx && ctx.D && ctx.D.entity) || K.ek || '', kind: K.kind || '', mode: !K.data ? 'chat' : (K.kind === 'mentor' ? 'mentor' : 'agent'), ai: String(aiName() || '').slice(0, 24), t: Date.now() }; } catch (e) {}   // so a later 👍/👎 knows: plain chat or agent, which tab, which model
     const M = MODES[mode] || MODES.normal, cq = redact(q).slice(0, 500), hist = histForAI(mode, false), t0 = Date.now();
     const card = ctx?.card || agentCard('Agent · reading your message'), s0 = card.step('Understand request');
@@ -16356,6 +16362,7 @@ const MCP = (() => {
   }
   /* returns true when handled (plan shown / asked), false when the caller should treat it as a normal question */
   async function act(raw, K0, ctx) {
+    if (userStopped) { try { ctx && ctx.card && ctx.card.finish('Stopped'); } catch (e) {} return true; }
     const text = fuzzyFix(String(raw).replace(/[“”"]/g, '').trim()), K = K0 || mcpClassify(text), tab0 = K.tab || activeTab(), ek = K.ek || TAB_ENT[tab0];
     if (busy) return false;
     // Multi-quote generation: "create 3 discipline quotes" → dedicated flow (not single-item form)
@@ -16844,6 +16851,7 @@ const MCP = (() => {
     if (cfg.sysoff && D.scope === 'general' && !CHIT.test(String(q).trim()) && D.need !== 'mentor' && S.scope === 'page' && S.need !== 'chat') { D.scope = 'page'; D.need = S.need === 'task' ? 'task' : S.kind === 'mentor' ? 'mentor' : 'analysis'; D.entity = D.entity || S.entity; D.tab = D.tab || S.tab; D.why += ' · small model said general, but your words point at your saved data'; }   // safety net for a 0.6B router
     if (D.scope === 'page' && (D.need === 'analysis' || D.need === 'chat') && /^\s*(?:how|where)\b[\s\S]*\b(add|create|edit|delete|copy|use|open|find|log|set up|change)\b/i.test(q) && (D.tab || D.entity)) { D.need = 'guide'; }   // "how do I add a habit" is an app-guide question
     if (force && force.D) { D = { ...force.D, ask: '' }; }
+    if (userStopped) { card.finish('Stopped'); return true; }
     card.step('Compare + decide').ok(`${D.why}\n→ scope=${D.scope} · need=${D.need}` + (D.tab ? ' · tab=' + D.tab : '') + (D.entity ? ' · item=' + D.entity : ''));
     if (!force && !multiKeep) { const dbt = doubtOf(S, M, D, q); if (dbt) { card.finish('Not sure what you mean → asking you'); askIntent(q, mode, K0, S, M, D, dbt); return true; } }
     if (D.ask && D.scope === 'page' && !D.tab && !D.entity && S.need !== 'chat') {            // Gemma is unsure and nothing concrete was found: ask, then the chat continues
@@ -16946,7 +16954,7 @@ function setMode(m) { cfg.mode = m; SS('mode', m); updCtx(); document.querySelec
 
 async function handle(text, opt) {
   if (!opt?.again) userStopped = false;             // a new message from the person starts a fresh request
-  reqDepth++; try { return await handle0(text, opt); } finally { reqDepth--; }
+  reqDepth++; setBusyUI(true); try { return await handle0(text, opt); } finally { reqDepth--; if (!reqDepth) { setBusyUI(false); if (!busy && userStopped) setReady(); } }
 }
 /* ---------- several requests in ONE sentence: "complete task run, add habit eat well, evening task list" ---------- */
 const MV_RX = /\b(?:add|create|make|write|generate|complete|finish|tick|untick|mark|delete|remove|edit|update|change|rename|show|list|tell|give|open|reopen|copy|plan|summari[sz]e|analy[sz]e)\b/i;
@@ -16976,7 +16984,7 @@ async function handle0(text, opt) {
   text = String(text == null ? '' : text).trim(); if (!text) return; $('llAiSug') && ($('llAiSug').style.display = 'none');
   if (!cfg.on) { cfg.on = true; SS('on', '1'); $('llAiOn').checked = true; paint(); }
   if (!opt?.again) bubble(text, 'me'); { const fx = (cfg.sysoff || cfg.talk) ? text : fuzzyFix(text); if (fx !== text) { bubble('✏️ Read as: ' + fx, 'ai', 'sys'); text = fx; } } const l = text.toLowerCase().replace(/[.!?]+$/, ''); lastQ = text;
-  if (/^(stop|quiet|stop listening)$/.test(l)) { expire(); stopVoice(); if (busy) stopAI(); return void bubble('Stopped.', 'ai', 'sys'); }
+  if (/^(stop|quiet|stop listening)$/.test(l)) { expire(); stopVoice(); if (busy || reqDepth > 0) stopAI(); return void bubble('Stopped.', 'ai', 'sys'); }
   if (cfg.talk && !/^\/\w/.test(text)) return talkChat(text);   // plain text = model; any /command (e.g. /help) still runs as a command
   if (pending && !opt?.multi) { if (YES.test(l)) return pending.settle(0); if (NO.test(l)) return pending.settle(pending.n - 1); expire(); }
   if (form && !/^\//.test(text) && agent(text)) return;                                   // a typed answer to a follow-up question (so yes / ok never re-runs the last request)
@@ -17007,7 +17015,7 @@ async function handle0(text, opt) {
     else if (c.n === 'save') { if (!lastItem) return say('Nothing to save yet. Ask a long question first.', 'sys'); const a = libGet(); if (!a.some(x => x.id === lastItem.id)) a.unshift(lastItem); return say(libSet(a) ? 'Saved. Open with 📚 Saved.' : 'Storage is full. Use /download.', 'sys'); }
     else if (c.n === 'saved') return showSaved();
     else if (c.n === 'download') return lastItem ? say(saveFile(`life-ledger-analysis-${stamp()}.md`, toMd(lastItem)) ? 'Downloaded.' : 'Download is blocked here.', 'sys') : say('Nothing to download yet.', 'sys');
-    else if (c.n === 'stop') { if (busy) stopAI(); return say('Stopped.', 'sys'); }
+    else if (c.n === 'stop') { if (busy || reqDepth > 0) stopAI(); return say('Stopped.', 'sys'); }
     else if (c.n === 'think') { const w = m[2].trim().toLowerCase(); return setThink(/^(off|0|no)$/.test(w) ? false : /^(on|1|yes)$/.test(w) ? true : !cfg.think, true); }
     else if (c.n === 'view') { const w = ['side', 'full', 'float'].includes(m[1].toLowerCase()) ? m[1].toLowerCase() : m[2].trim().toLowerCase(), nv = VIEWS.includes(w) ? w : VIEWS[(VIEWS.indexOf(cfg.view) + 1) % 3]; setView(nv); return say({ float: '◱ Floating window.', side: '◨ Right side panel, top to bottom.', full: '⛶ Full screen.' }[nv], 'sys'); }
     else if (c.n === 'mcp') return /^tools$/i.test(m[1]) ? openMcp() : mcpRun(m[2]);
@@ -17390,6 +17398,7 @@ function ui() {
   const th = $('themeBtn'); th.parentNode.insertBefore(pill, th);
   const box = document.createElement('div'); box.id = 'llAi';
   box.innerHTML = `<div class="llai-h"><span class="llai-av">🤖</span><div class="llai-ht"><b>Life Ledger AI</b><small>MCP agent · reads your tabs, asks before changing</small></div><label class="llai-sw" title="Assistant on / off"><input type="checkbox" id="llAiOn"><span></span></label><button class="llai-mn" id="llAiClrBtn" title="Clear chat">🗑️</button><button class="llai-mn" id="llAiView" title="Panel view">◱</button><button class="llai-mn" id="llAiMn" title="Minimize / maximize">–</button><button class="llai-x" id="llAiX" title="Close">✕</button></div>
+  <div class="llai-mrow"><span>🧩 Model</span><select id="llAiTopModel" title="Choose the AI model"></select><button id="llAiTopFile" type="button" title="Load a local model file (.gguf / .task / .litertlm)">📁</button><button id="llAiTopDel" type="button" title="Delete the downloaded model">🗑️</button></div>
   <div id="llAiSt" class="llai-st"></div><div id="llAiBar" class="llai-bar"><div id="llAiBarF"></div></div>
   <div id="llAiCtx" class="llai-ctx" title="Context"><div class="cb"><div></div></div><span class="ct">0/0</span></div>
     <div class="llai-modes" id="llAiModes"><button data-m="quick" title="Short answer, fastest start"><span class="mi">⚡ </span>Quick</button><button data-m="normal" title="Balanced"><span class="mi">⚖️ </span>Normal</button><button data-m="deep" title="Detailed analysis, slower"><span class="mi">🔬 </span>Deep</button></div>
@@ -17416,6 +17425,7 @@ function ui() {
        <button type="button" class="llai-bb" data-a="warm">🔄 Re-index my data</button>
        <button type="button" class="llai-bb" data-a="selftest">🧪 Check every tab</button>
      </div></div>
+   <label><input type="checkbox" id="llAiShowModelRow"> 🧩 Show the Model row (model list, 📁 file, 🗑️ delete) at the top of the chat</label>
    <label><input type="checkbox" id="llAiSpeak"> Speak replies</label><label><input type="checkbox" id="llAiConf"> Confirm before changes</label>
    <label><input type="checkbox" id="llAiSteps"> 💬 Step-by-step questions (OFF = Autopilot: AI does everything, asks only final approval)</label>
    <label><input type="checkbox" id="llAiAgentView"> 👁 Show agent work details (OFF = short status + thinking + answer only)</label>
@@ -17482,7 +17492,8 @@ function ui() {
     e.onchange = () => { cfg[k] = chk ? e.checked : e.value.trim(); SS(k === 'mem' ? 'memon' : k, chk ? (cfg[k] ? '1' : '0') : cfg[k]); after?.(); checkCache(); }; };
   bind('llAiOn', 'on', paint); bind('llAiSpeak', 'speak'); bind('llAiConf', 'confirm');
   bind('llAiSteps', 'steps', paintQ); bind('llAiAgentView', 'agentview', paintQ); bind('llAiSkillsOn', 'useskills', paintQ); bind('llAiInstr', 'instr', paintQ); bind('llAiMem', 'mem', paintQ); bind('llAiSysOff', 'sysoff', () => setSysOff(cfg.sysoff)); bind('llAiBat', 'bat', paintQ); bind('llAiBatSec', 'batsec', paintQ); bind('llAiBatLow', 'batlow', paintQ);
-  bind('llAiHands', 'hands'); bind('llAiLang', 'lang'); bind('llAiEng', 'eng2', unload); bind('llAiUrl', 'curl'); bind('llAiSrv', 'surl', unload); bind('llAiTok', 'tok'); bind('llAiGKey', 'gkey'); bind('llAiGModel', 'gmodel'); bind('llAiFmt', 'fmt');
+  bind('llAiHands', 'hands'); bind('llAiLang', 'lang'); bind('llAiEng', 'eng2', unload); { const sm = $('llAiShowModelRow'), bx = $('llAi'); if (sm && bx) { let on = true; try { on = localStorage.getItem('llai_modelrow') !== '0'; } catch (e) {} sm.checked = on; bx.classList.toggle('llai-nomrow', !on); sm.onchange = () => { try { localStorage.setItem('llai_modelrow', sm.checked ? '1' : '0'); } catch (e) {} bx.classList.toggle('llai-nomrow', !sm.checked); }; } }
+  { const te = $('llAiTopModel'), se = $('llAiEng'); if (te && se) { te.innerHTML = se.innerHTML; const syncTop = () => { if (te.value !== se.value) te.value = se.value; }; { const f = $('llAiTopFile'), d = $('llAiTopDel'); if (f) f.onclick = () => $('llAiPick').click(); if (d) d.onclick = () => $('llAiDel').click(); } te.onchange = () => { se.value = te.value; se.dispatchEvent(new Event('change', { bubbles: true })); }; se.addEventListener('change', syncTop); syncTop(); setInterval(syncTop, 1500); } } bind('llAiUrl', 'curl'); bind('llAiSrv', 'surl', unload); bind('llAiTok', 'tok'); bind('llAiGKey', 'gkey'); bind('llAiGModel', 'gmodel'); bind('llAiFmt', 'fmt');
   bind('llAiGThink', 'gthink'); bind('llAiShowThink', 'showthink');
   /* sampling: official values per model (llai-engine.js), your changes are saved per model */
   { const IDS = [['llAiTemp', 'temp'], ['llAiTopK', 'k'], ['llAiTopP', 'p'], ['llAiRep', 'rp']], S_ = () => window.LLAI && LLAI.sampling;
@@ -17531,10 +17542,10 @@ function ui() {
   ta.addEventListener('input', grow); ta.addEventListener('focus', () => setTimeout(() => ta.scrollIntoView({ block: 'nearest' }), 250));
   $('llAiX').onclick = () => { stopVoice(); box.classList.remove('open'); syncDock(); };
   $('llAiGo').addEventListener('mousedown', ev => ev.preventDefault());   // tapping Send must not steal focus from the text box → mobile keyboard stays open
-  $('llAiGo').onclick = () => { if (busy || $('llAiGo').classList.contains('stop')) return stopAI(); const e = $('llAiTxt'); const v = e.value; e.value = ''; e.style.height = 'auto'; sugUpdate(); let hideKb = false; try { hideKb = localStorage.getItem('llai_kbhide') === '1'; } catch (x) {} const keep = () => { try { if (hideKb) e.blur(); else e.focus({ preventScroll: true }); } catch (x) {} }; keep(); if (att.length) sendMedia(v); else handle(v); keep(); setTimeout(keep, 80); };
+  $('llAiGo').onclick = () => { if (busy || reqDepth > 0 || $('llAiGo').classList.contains('stop')) return stopAI();   /* ⏹ = stop at once, no question asked */ const e = $('llAiTxt'); const v = e.value; e.value = ''; e.style.height = 'auto'; sugUpdate(); let hideKb = false; try { hideKb = localStorage.getItem('llai_kbhide') === '1'; } catch (x) {} const keep = () => { try { if (hideKb) e.blur(); else e.focus({ preventScroll: true }); } catch (x) {} }; keep(); if (att.length) sendMedia(v); else handle(v); keep(); setTimeout(keep, 80); };
   $('llAiTxt').oninput = sugUpdate;
   $('llAiTxt').onkeydown = e => { if (e.key === 'Tab' && slashComplete()) { e.preventDefault(); sugUpdate(); return; }
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (slashComplete()) { sugUpdate(); return; } if (busy && !/^\/?stop$/i.test(e.target.value.trim())) { try { showToast('Still answering. Tap ⏹ to stop it first.', 'info'); } catch (x) {} return; } if (busy) { e.target.value = ''; return stopAI(); } $('llAiGo').click(); } };
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (slashComplete()) { sugUpdate(); return; } if ((busy || reqDepth > 0) && !/^\/?stop$/i.test(e.target.value.trim())) { try { showToast('Still answering. Tap ⏹ to stop it first.', 'info'); } catch (x) {} return; } if (busy || reqDepth > 0) { e.target.value = ''; return stopAI(); } $('llAiGo').click(); } };
   $('llAiMic').onclick = mic;
   document.querySelectorAll('#llAiModes button').forEach(b => b.onclick = () => { setMode(b.dataset.m); say(`${MODES[b.dataset.m].label} mode on.`, 'sys'); }); setMode(cfg.mode);
   $('llAiSavedBtn').onclick = showSaved;
@@ -18434,6 +18445,13 @@ function memBest(q, type, n) { const qw = wset(q); if (!qw.size) return memGet()
   .filter(x => memScore(x.e) > 0 && x.e.ex && x.inter >= 1 && x.s >= .3).sort((a, b) => b.s - a.s).slice(0, n).map(x => x.e); }
 function memBad(q, n) { const qw = wset(q); if (!qw.size) return memGet().filter(e => e.type !== 'note' && e.bx && e.cancel > 0 && e.ok === 0 && memNorm(e.q) === memNorm(q)).slice(0, n); return memGet().filter(e => e.type !== 'note' && e.bx && e.cancel > 0 && e.ok === 0).map(e => { const ew = wset(e.q); let inter = 0; qw.forEach(w => { if (ew.has(w)) inter++; }); return { e, inter, s: inter / Math.max(1, qw.size + ew.size - inter) }; }).filter(x => x.inter >= 1 && x.s >= .3).sort((a, b) => b.s - a.s).slice(0, n).map(x => x.e); }
 function typeStat(t) { const a = memGet().filter(e => e.type === t), ok = a.reduce((n, e) => n + e.ok, 0), bad = a.reduce((n, e) => n + e.cancel + e.fail, 0); return { ok, bad, n: ok + bad }; }
+function identityBlock(tiny) {
+  if (!cfg.instr) return '';                              // same switch as before: ⚙ Settings → 🎯 task-based instruction
+  const multi = cfg.multi ? 'ON: for a big goal, first set the goal, split it into steps, give each step to a sub-agent (reader, analyst, writer, checker), collect their results, then finish the goal.' : 'OFF: work alone.';
+  if (tiny) return '\nWHO YOU ARE: Life Ledger AI. You and the rule-based system are one team. Use tools, skills and memory when the question is about the user\'s pages.\nQUESTION TYPE: general = answer from knowledge. Half general + half page = answer both parts. Page = use the DATA, never guess.';
+  return '\nWHO YOU ARE: You are Life Ledger AI, the AI half of one team (AI + system). You can use MCP TOOLS (read, create, edit, delete the user\'s tab data), SKILLS (how-to rules for each tab), MEMORY (past successes, rejected answers, taught facts) and sub-agents. The SYSTEM is only a pure rule-based helper (keywords, fixed commands, exact lookups); it does not reason. Its guess (SCOPE below) and yours must agree: if it looks wrong, correct it. TASK TYPE / TASK INSTRUCTION below is the system\'s saved rule for this kind of request: follow it for page questions and tasks.'
+    + '\nQUESTION TYPE (decide first): 1) GENERAL (nothing about the user\'s pages or data) = answer normally from general knowledge, no tools, no personal data. 2) MIXED (part general, part about a page) = answer the general part from knowledge AND the page part from the DATA or tools; keep the two parts clearly separate. 3) PAGE (about the user\'s tab or data) = first confirm in one short line whether it is an ANALYSIS or a TASK. ANALYSIS: get the data with the tools and use exact numbers. TASK (create, edit, delete, complete): first read that tab\'s SKILLS, read MEMORY if it helps, then use the MCP tools to get the data and do the task; ask the user for the final approval before changing anything. Never guess a number, date or name.'
+    + '\nMULTI-AGENT: ' + multi + ' Stop at once if the user presses stop.'; }
 function instrBlock(t) { if (!cfg.instr) return ''; const d = new Date(), st = typeStat(t), hint = st.n >= 4 && st.bad / st.n >= .5 ? ' Users often rejected this kind of answer before: be precise and check details.' : '';
   return '\nNOW: ' + ymd(d) + ' ' + d.toTimeString().slice(0, 5) + '\nTASK TYPE: ' + t + '\nTASK INSTRUCTION: ' + (TI[t] || TI.general) + hint; }
 function memBlock(q, t, n) { if (!cfg.mem) return ''; const big = /explain|guide|how|help|app|code/.test(String(t)), b = memBest(q, t, big ? Math.max(n, 3) : n), qw = wset(q);
@@ -18450,17 +18468,17 @@ function scopeBlock(q, tiny) {
     : /\b(explain|what is|what does|meaning|why)\b/i.test(q) ? 'MODE: explain. Simple words, then one short example.'
     : /\b(guide|how (?:to|do i|can i)|steps?|teach)\b/i.test(q) ? 'MODE: guide. Give short numbered steps; say which tab or button to use when it is about this app.'
     : /\b(analy[sz]e|analysis|compare|trend|summary|summari[sz]e|report)\b/i.test(q) ? 'MODE: analysis. Key finding, evidence with exact numbers from the DATA, one action.' : '';
-  const sc = { general: 'SCOPE: general question. Answer from general knowledge. Do not use or mention the user\'s personal data unless they ask.',
-    app: 'SCOPE: about the user\'s own Life Ledger data. Use ONLY the DATA provided. If a value is missing, say it is missing. Never guess a number, date or name.',
-    both: 'SCOPE: general knowledge + the user\'s data. Take the user\'s facts only from the DATA (exact numbers); use general knowledge only to explain or advise. Keep the two clearly separate.' }[scope];
+  const sc = { general: 'SYSTEM GUESS (rules): type 1 GENERAL. SCOPE: general question. Answer from general knowledge. Do not use or mention the user\'s personal data unless they ask.',
+    app: 'SYSTEM GUESS (rules): type 3 PAGE. SCOPE: about the user\'s own Life Ledger data. Use ONLY the DATA provided. If a value is missing, say it is missing. Never guess a number, date or name.',
+    both: 'SYSTEM GUESS (rules): type 2 MIXED. SCOPE: general knowledge + the user\'s data. Take the user\'s facts only from the DATA (exact numbers); use general knowledge only to explain or advise. Keep the two clearly separate.' }[scope];
   return '\n' + sc + (role && !tiny ? '\n' + role : '') + (tiny && role ? '\n' + role.split('.')[0] + '.' : '');
 }
 function withSkills(messages, o) {
   if (o && o.json) return messages;
   const light = !!(cfg.talk || (o && o.tokens && o.tokens < 150));      // Just-talk / Quick: no skills or instructions, but your 👍/👎 memory still applies
   const users = messages.filter(m => m.role === 'user'), q = curQ || (users.length ? String(users[users.length - 1].content || '').slice(-400) : ''); let blk = '';
-  try { const t = taskType(q), tiny = isTiny(); blk = light ? memBlock(q, t, 1) : instrBlock(t) + scopeBlock(q, tiny) + memBlock(q, t, tiny ? 1 : 2) + skillsBlock(q); if (!light) markSkills(); } catch (e) {}
-  if (!blk) return messages; const i = messages.findIndex(m => m.role === 'system'); if (i >= 0 && /\nNOW: |SKILLS \(follow|PAST SUCCESS|NOT HELPFUL/.test(String(messages[i].content))) return messages;
+  try { const t = taskType(q), tiny = isTiny(); blk = light ? memBlock(q, t, 1) : identityBlock(tiny) + instrBlock(t) + scopeBlock(q, tiny) + memBlock(q, t, tiny ? 1 : 2) + skillsBlock(q); if (!light) markSkills(); } catch (e) {}
+  if (!blk) return messages; const i = messages.findIndex(m => m.role === 'system'); if (i >= 0 && /\nNOW: |\nWHO YOU ARE|SKILLS \(follow|PAST SUCCESS|NOT HELPFUL/.test(String(messages[i].content))) return messages;
   if (i < 0) return [{ role: 'system', content: blk.trim() }, ...messages]; return messages.map((m, k) => k === i ? { ...m, content: String(m.content) + blk } : m);
 }
 function showMemory() {
