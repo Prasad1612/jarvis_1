@@ -14705,7 +14705,7 @@ async function gen(build, o = {}) {              // one place that talks to the 
     return out;
   } finally { busy = false; idle(); }
 }
-function stopAI(user = true) { stopped = true; if (user) userStopped = true; try { gemAbort?.abort(); } catch (e) {} try { window.__nativeLLMChunk && window.__nativeLLMChunk('', true); } catch (e) {}   /* native engine may never call back after cancel: release its promise so busy cannot get stuck */ try { window.LLAI?.abort(); } catch (e) {} try { window.NativeLLM?.cancel?.(); } catch (e) {} try { expire(); } catch (e) {} if (user) { const gb = $('llAiGo'); if (gb) { gb.textContent = '➤'; gb.classList.remove('stop'); gb.title = 'Send'; } setSt('⏹ Stopped'); } else setSt('Stopping…'); }
+function stopAI(user = true) { stopped = true; if (user) userStopped = true; try { gemAbort?.abort(); } catch (e) {} try { window.__nativeLLMChunk && window.__nativeLLMChunk('', true); } catch (e) {}   /* native engine may never call back after cancel: release its promise so busy cannot get stuck */ try { window.LLAI?.abort(); } catch (e) {} try { window.NativeLLM?.cancel?.(); } catch (e) {} try { expire(); } catch (e) {} if (user) { try { document.querySelectorAll('#llAiLog .llai-agent .st.run').forEach(r => { r.classList.remove('run'); r.classList.add('bad'); const ic = r.querySelector('.ic'); if (ic) ic.textContent = '⏹'; }); document.querySelectorAll('#llAiLog .llai-agent').forEach(a => { const dt = a.querySelector('summary .dot'); if (dt && !dt.classList.contains('ok')) { dt.className = 'dot ok'; dt.textContent = '⏹'; const tt = a.querySelector('summary .ttl'); if (tt) tt.textContent = 'Stopped by you'; } }); } catch (e) {} const gb = $('llAiGo'); if (gb) { gb.textContent = '➤'; gb.classList.remove('stop'); gb.title = 'Send'; } setSt('⏹ Stopped'); } else setSt('Stopping…'); }
 const setBusyUI = on => { on = on || (reqDepth > 0 && !userStopped); const b = $('llAiGo'); if (b) { b.textContent = on ? '⏹' : '➤'; b.classList.toggle('stop', on); b.title = on ? 'Stop' : 'Send'; } };
 const bigModel = () => useGem() || window.LLAI?.activeId === 'e2b' || window.LLAI?.activeId === 'e2bg' || window.LLAI?.activeId === 'srv';
 const loopy = (full, tokens) => { const L = String(full).split('\n').map(x => x.trim().toLowerCase()).filter(x => x.length > 3), c = {}; for (const x of L) { c[x] = (c[x] || 0) + 1; if (c[x] >= 3) return true; }
@@ -16194,8 +16194,10 @@ function agentCard(title) {
     step: label => { const r = document.createElement('div'), ic = document.createElement('span'), w = document.createElement('div'), hd = document.createElement('div'), bb = document.createElement('b'), pv = document.createElement('span'), ch = document.createElement('span'), pre = document.createElement('pre');
       r.className = 'st run k-' + stepKind(label); ic.className = 'ic'; ic.textContent = '⏳'; hd.className = 'sh'; bb.textContent = label; pv.className = 'pv'; ch.className = 'chev'; ch.textContent = '▸'; hd.append(bb, pv, ch); w.className = 'sw'; w.append(hd, pre); r.append(ic, w); d.appendChild(r); stick();
       hd.onclick = () => { if (r.classList.contains('has')) { r.classList.toggle('open'); } };
-      const fill = (t, cls, sym) => { const txt = String(t == null ? '' : t).trim(); r.classList.remove('run'); r.classList.add(cls); ic.textContent = sym; if (txt) { pre.textContent = txt.slice(0, 20000); pv.textContent = txt.split('\n')[0].slice(0, 90); r.classList.add('has'); } return txt; };
-      return { ok: t => { fill(t, 'ok', '✓'); stick(); }, fail: t => { if (fill(t, 'bad', '✗')) r.classList.add('open'); stick(); } }; }
+      const fill = (t, cls, sym) => { if (r._lv) { const dd = r._lv.sm2.querySelector('.dot'); if (dd) dd.style.animation = 'none'; r._lv.sm2.querySelector('.lt').textContent = 'Live text (tap to open / hide)'; r._lv.dt.open = false; } const txt = String(t == null ? '' : t).trim(); r.classList.remove('run'); r.classList.add(cls); ic.textContent = sym; if (txt) { pre.textContent = txt.slice(0, 20000); pv.textContent = txt.split('\n')[0].slice(0, 90); r.classList.add('has'); } return txt; };
+      return { live: t => { const x = String(t || ''); if (!x) return; const th = /^🧠/.test(x);   /* a collapsible 🧠 bubble (same look as the chat thinking bubble): tap its title to hide / open; works for every model */
+        if (!r._lv) { const dt = document.createElement('details'), sm2 = document.createElement('summary'), bx = document.createElement('div'); dt.className = 'llai-think'; dt.open = true; sm2.innerHTML = '<span class="dot"></span> <span class="lt">Live</span>'; dt.append(sm2, bx); w.insertBefore(dt, pre); r._lv = { dt, sm2, bx }; r.classList.add('has', 'open'); }
+        r._lv.sm2.querySelector('.lt').textContent = th ? 'Thinking…' : 'Writing…'; r._lv.bx.textContent = x.replace(/^🧠\s*/, '').slice(-4000); r._lv.bx.scrollTop = 1e9; pv.textContent = (th ? '🧠 ' : '✍️ ') + x.slice(-70).replace(/\s+/g, ' '); stick(); }, ok: t => { fill(t, 'ok', '✓'); stick(); }, fail: t => { if (fill(t, 'bad', '✗')) r.classList.add('open'); stick(); } }; }
   };
 }
 
@@ -16359,9 +16361,9 @@ const MCP = (() => {
     }
   }
   const exLines = ek => { const S = SAMPLE[ek], E = ENT[ek]; if (!S) return ''; return `Action: add\nItem: ${ek}\n` + Object.entries(S.f).map(([k, v]) => { const f = E.f.find(x => x.k === k); return cap1(f ? f.l : k) + ': ' + (Array.isArray(v) ? v.join(', ') : v); }).join('\n'); };
-  async function callModel(sys, user, js, tokens, temp) {
+  async function callModel(sys, user, js, tokens, temp, live) {
     let out = ''; setBusyUI(true); setSt('Understanding your request…');
-    try { out = await gen(() => [{ role: 'system', content: redact(sys) }, { role: 'user', content: redact(user).slice(0, 360) }], { tokens, temp: temp == null ? .1 : temp, json: js }); } catch (e) { setSt('Model error: ' + fmtErr(e)); } finally { setBusyUI(false); } setReady(); return out;
+    try { out = await gen(() => [{ role: 'system', content: redact(sys) }, { role: 'user', content: redact(user).slice(0, 360) }], { tokens, temp: temp == null ? .1 : temp, json: js, onChunk: live || undefined, onThought: live ? (t => live('🧠 ' + t)) : undefined }); } catch (e) { setSt('Model error: ' + fmtErr(e)); } finally { setBusyUI(false); } setReady(); return out;
   }
   function planCard(title, rows, foot, src) {
     const d = bubble('', 'ai', src || 'ai'); d.classList.add('llai-plan');
@@ -16845,8 +16847,8 @@ const MCP = (() => {
     let M = Dm, raw = '';
     if (!sure && (cfg.sysoff || BRAIN.prof().gemmaRouter || BRAIN.aiFirst())) {
       const s2 = card.step(aiName() + ' guess (knows my tools + tabs)'); let G = null;
-      try { raw = await callModel(ROUTER_SYS(), 'User: ' + q.slice(0, 400) + '\nJSON:', fmtMode() === 'json', 320); G = cleanGuess(parseJSONLoose(raw)) || cleanGuess(lineGuess(raw));
-        if (!G) { raw = await callModel(ROUTER_SYS_LINES(), 'User: ' + q.slice(0, 400) + '\nscope:', false, 90); G = cleanGuess(lineGuess('scope:' + raw)); } } catch (e) {}
+      try { raw = await callModel(ROUTER_SYS(), 'User: ' + q.slice(0, 400) + '\nJSON:', fmtMode() === 'json', 320, undefined, s2.live); G = cleanGuess(parseJSONLoose(raw)) || cleanGuess(lineGuess(raw));
+        if (!G) { raw = await callModel(ROUTER_SYS_LINES(), 'User: ' + q.slice(0, 400) + '\nscope:', false, 90, undefined, s2.live); G = cleanGuess(lineGuess('scope:' + raw)); } } catch (e) {}
       if (G) s2.ok(fmtG(G)); else s2.fail('(could not read a JSON answer)\n' + String(raw || '').slice(0, 300));
       M = G && (!Dm || Dm.conf < .5) ? G : (Dm || G);
     } else if (sure) card.step('Gemma router skipped').ok('rules and Decision Maker already agree (' + Math.round(Dm.conf * 100) + '%) → saves a model call');
@@ -17552,10 +17554,13 @@ function ui() {
     sm.addEventListener('click', e => { const d = sm.parentElement; if (!phone() || d.open || e.detail === 0 || e.target.closest('.llai-fsb')) return; e.preventDefault(); const n = Date.now(); if (n - last < 450) { last = 0; d.open = true; } else last = n; }); } }
   $('llAiX').onclick = () => { stopVoice(); box.classList.remove('open'); syncDock(); };
   $('llAiGo').addEventListener('mousedown', ev => ev.preventDefault());   // tapping Send must not steal focus from the text box → mobile keyboard stays open
-  $('llAiGo').onclick = () => { if (busy || reqDepth > 0 || $('llAiGo').classList.contains('stop')) return stopAI();   /* ⏹ = stop at once, no question asked */ const e = $('llAiTxt'); const v = e.value; e.value = ''; e.style.height = 'auto'; sugUpdate(); let hideKb = false; try { hideKb = localStorage.getItem('llai_kbhide') === '1'; } catch (x) {} const keep = () => { try { if (hideKb) e.blur(); else e.focus({ preventScroll: true }); } catch (x) {} }; keep(); if (att.length) sendMedia(v); else handle(v); keep(); setTimeout(keep, 80); };
+  const sendNow = () => { const e = $('llAiTxt'); const v = e.value; e.value = ''; e.style.height = 'auto'; sugUpdate(); let hideKb = false; try { hideKb = localStorage.getItem('llai_kbhide') === '1'; } catch (x) {} const keep = () => { try { if (hideKb) e.blur(); else e.focus({ preventScroll: true }); } catch (x) {} }; keep(); if (att.length) sendMedia(v); else handle(v); keep(); setTimeout(keep, 80); };
+  $('llAiGo').onclick = () => { if (!userStopped && (busy || reqDepth > 0 || $('llAiGo').classList.contains('stop'))) return stopAI();   /* ⏹ = stop at once, no question asked */
+    if (busy || reqDepth > 0) { const t0 = Date.now(), go = () => { if ((busy || reqDepth > 0) && Date.now() - t0 < 1500) return setTimeout(go, 100); reqDepth = 0; busy = false; setBusyUI(false); sendNow(); }; return go(); }   /* stopped: let the old request finish, then send */
+    sendNow(); };
   $('llAiTxt').oninput = sugUpdate;
   $('llAiTxt').onkeydown = e => { if (e.key === 'Tab' && slashComplete()) { e.preventDefault(); sugUpdate(); return; }
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (slashComplete()) { sugUpdate(); return; } if ((busy || reqDepth > 0) && !/^\/?stop$/i.test(e.target.value.trim())) { try { showToast('Still answering. Tap ⏹ to stop it first.', 'info'); } catch (x) {} return; } if (busy || reqDepth > 0) { e.target.value = ''; return stopAI(); } $('llAiGo').click(); } };
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (slashComplete()) { sugUpdate(); return; } if ((busy || reqDepth > 0) && !userStopped && !/^\/?stop$/i.test(e.target.value.trim())) { try { showToast('Still answering. Tap ⏹ to stop it first.', 'info'); } catch (x) {} return; } if ((busy || reqDepth > 0) && !userStopped) { e.target.value = ''; return stopAI(); } $('llAiGo').click(); } };
   $('llAiMic').onclick = mic;
   document.querySelectorAll('#llAiModes button').forEach(b => b.onclick = () => { setMode(b.dataset.m); say(`${MODES[b.dataset.m].label} mode on.`, 'sys'); }); setMode(cfg.mode);
   $('llAiSavedBtn').onclick = showSaved;

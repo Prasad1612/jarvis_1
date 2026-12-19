@@ -367,7 +367,13 @@ const ADAPT = {
           ...(!o.json && E.rp > 1 ? { repeat_penalty: E.rp } : {}),
           ...(tools ? { tools, tool_choice: 'auto', parallel_tool_calls: false } : {}) };
         const run = async r => {
-          for await (const ch of await w.createChatCompletion(r)) {
+          const abortP = new Promise(res => { if (!o.signal) return; if (o.signal.aborted) res('A'); else o.signal.addEventListener('abort', () => res('A'), { once: true }); });      // Stop button: do not wait for the next token
+          const first = await Promise.race([w.createChatCompletion(r), abortP]); if (first === 'A') return;
+          const it = first[Symbol.asyncIterator]();
+          for (;;) {
+            const nx = await Promise.race([it.next(), abortP]);
+            if (nx === 'A') { try { it.return && it.return(); } catch {} break; }
+            if (nx.done) break; const ch = nx.value;
             if (o.signal && o.signal.aborted) break;
             const d = ch && ch.choices && ch.choices[0] && ch.choices[0].delta; if (!d) continue;
             if (d.reasoning_content) reason += d.reasoning_content;
