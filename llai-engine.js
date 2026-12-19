@@ -318,7 +318,8 @@ const ADAPT = {
         let part = '';
         try {
           return await w.createChatCompletion(msgs, { nPredict: o.maxTokens || 160, abortSignal: o.signal, useCache: true,     // useCache: reuse the already-read start of the prompt
-            sampling: (() => { const E = effective(m.id); return { temp: E.temp, top_k: E.k, top_p: E.p, penalty_repeat: E.rp }; })(),
+            sampling: (() => { const E = effective(m.id), U = userSamp(m.id); const t = (U.temp == null && o.temp != null && o.temp > 0) ? Math.min(E.temp, Math.max(o.temp, 0.3)) : E.temp;     // 270M: answers from your data use the app's low temperature (fewer wrong numbers) unless you set one in Settings
+              return { temp: t, top_k: E.k, top_p: E.p, penalty_repeat: E.rp }; })(),
             onNewToken: (token, piece, text) => { part = text; o.onToken && o.onToken(text); } });
         } catch (err) { if (o.signal && o.signal.aborted) return part; throw err; }       // Stop button: keep what was written
       } };
