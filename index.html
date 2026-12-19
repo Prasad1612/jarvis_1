@@ -15051,7 +15051,7 @@ Examples of commands on this app: ${ex}. If unsure, say so briefly. Today is ${a
       r.out = firstOut;
     }
   }
-  try { r = (await c2Review(q, r, { sys, ask, M, mode, hist, data: !howto && plan })) || r; } catch (e) {}
+  if (!cfg.sysoff) { try { r = (await c2Review(q, r, { sys, ask, M, mode, hist, data: !howto && plan })) || r; } catch (e) {} }   // AI + system: checked; AI only: the AI answer stands
   pushChat(cq, r.out);
   speak(r.out.slice(0, 400));
   if (r.out.length > 200 || mode === 'deep') attachActions(r.d, r.out, { q, tab, mode, src: 'ai' });
@@ -16354,7 +16354,7 @@ const MCP = (() => {
     for (let round = 0; round < RMAX; round++) {
       sys = sysFor(round === RMAX - 1);
       const sr = card.step('\ud83e\udde0 ' + aiName() + ' · round ' + (round + 1) + (cfg.think ? ' · thinking' : ' · working'));      // live: thinking, plan / tool call and answer stream into this step
-      const r = await streamAI(() => [{ role: 'system', content: redact(sys) }, ...hist, { role: 'user', content: `${cq}\n(${M.hint})` }, ...extra], { tokens: tk(M.tokens), temp: THK_T(Math.min(M.temp, .3)), label: M.name + ' · data' + (round ? ' · step ' + (round + 1) : ''), think: cfg.think, live: sr.live });
+      let r = await streamAI(() => [{ role: 'system', content: redact(sys) }, ...hist, { role: 'user', content: `${cq}\n(${M.hint})` }, ...extra], { tokens: tk(M.tokens), temp: THK_T(Math.min(M.temp, .3)), label: M.name + ' · data' + (round ? ' · step ' + (round + 1) : ''), think: cfg.think, live: sr.live });
       if (!r || r.error || !r.out) { sr.fail('Stopped'); card.finish('Stopped'); return; }
       const am = round < RMAX - 1 && /^\s*ASK\s+([\s\S]{3,240})/i.exec(r.out);
       if (am) { r.d.remove(); sr.ok('The AI needs one detail from you:\n' + am[1].trim()); card.finish('Needs one detail from you'); const qn = am[1].trim().split('\n')[0]; say('❓ ' + qn, 'ai'); pushChat(cq, qn); return; }
@@ -16374,6 +16374,7 @@ const MCP = (() => {
         const w = document.createElement('div'); w.style.cssText = 'margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);font-size:12px;color:var(--text2)';
         w.innerHTML = '<b style="color:var(--yellow)">📊 From your data:</b><br>' + esc(res.map(x => x.t).join('\n').slice(0, 800)).replace(/\n/g, '<br>'); r.d.appendChild(w);
       }
+      if (!cfg.sysoff && !cfg.talk) { try { const rv = await c2Review(q, { d: r.d, out, error: false }, { sys, ask: `${cq}\n(${M.hint})`, M, mode, hist, data: true }); if (rv && rv.out && rv.out !== out) { out = rv.out; r = rv; } else if (!rv || !rv.out) { /* keep the first answer */ } } catch (e) {} }      // AI + system: the system checks the AI answer (numbers must exist in your data); AI only: no check
       pushChat(cq, out); speak(out.slice(0, 400)); if (out.length > 200) attachActions(r.d, out, { q, tab: K.tab || activeTab(), mode, src: 'ai' }); return;
     }
   }
@@ -16465,7 +16466,7 @@ const MCP = (() => {
         }
       }
     }
-    if (!v || !v.ek || v.A === 'chat') v = { A, ek, target: A === 'add' ? '' : body, fields: {}, dropped: [] };   // model unsure: the kind of item and the verb are still YOUR words, so the normal question flow runs
+    if (!v || !v.ek || v.A === 'chat') { v = { A, ek, target: A === 'add' ? '' : body, fields: {}, dropped: [] }; if (usedModel) { try { say('⚠️ The AI did not return a usable plan for this request, so I open the normal form and ask you for the details. Nothing is saved until you approve.', 'sys'); } catch (e) {} } }   // model unsure: the kind of item and the verb are still YOUR words, so the normal question flow runs
     if (v.A === 'add' && !cfg.sysoff && v.ek && ENT[v.ek]) { try { smartFill(v.ek, v.fields, text).forEach(o => { src[o.k] = 'sys'; notes.push(o.why); }); const uv = usualVals(v.ek); if (uv) notes.push('Your usual values on this tab (used when you leave a field out): ' + uv); } catch (e) {} }
     const E2 = ENT[v.ek];
     if (v.A === 'add') {                                // system checks the required fields; asks the model once for what is missing
@@ -16480,7 +16481,7 @@ const MCP = (() => {
         s5.ok(String(o2).trim() || '(nothing found)');
       }
     }
-    if (v.A === 'add' && fillAll && E2.f.length) {                    // Normal/Deep: complete the form, never leave obvious optional fields empty
+    if (v.A === 'add' && fillAll && E2.f.length && !cfg.sysoff) {      // AI + system only (AI only: the AI fills, the system adds nothing). Normal/Deep: complete the form, never leave obvious optional fields empty
       E2.f.forEach(f => { if (f.req || v.fields[f.k] !== undefined || f.k === E2.ti) return;
         if (f.def !== undefined && f.def !== '' && f.t !== 'date') { v.fields[f.k] = f.def; src[f.k] = 'sys'; notes.push(`${f.l}: the AI left it empty → default "${f.def}" used`); }
         else if (mode === 'deep' && (f.t === 'text') && (f.k === 'notes' || f.k === 'desc' || f.k === 'details')) { const nm = v.fields[E2.ti] || ''; if (nm) { v.fields[f.k] = 'Added by AI for "' + String(nm).slice(0, 40) + '"'; src[f.k] = 'sys'; notes.push(`${f.l}: empty → short placeholder note`); } } });
@@ -16518,7 +16519,7 @@ const MCP = (() => {
     const st = { emb: null, embState: 'off', embWhy: '', dm: null, dmState: 'off', dmWhy: '', vecs: new Map(), todo: 0, warming: false, last: '' };
     const PROF = { tiny: { rounds: 3, k: 3, chunk: 300, gemmaRouter: false }, small: { rounds: 3, k: 4, chunk: 360, gemmaRouter: true }, mid: { rounds: 5, k: 6, chunk: 480, gemmaRouter: true } };
     function tier() { const t = window.LLAI?.active?.tier; if (t) return t; const id = String(window.LLAI?.activeId || cfg.eng2 || '').toLowerCase(); if (/e2b|e4b|srv|gemma-?4/.test(id)) return 'mid'; if (/qwen/.test(id)) return (window.LLAI?.ctx || 0) >= 4096 ? 'mid' : 'small'; return (window.LLAI?.ctx || 0) >= 4096 ? 'mid' : 'tiny'; }
-    const prof = () => PROF[tier()];
+    const prof = () => { const p = PROF[tier()]; return cfg.fast ? { ...p, rounds: Math.min(p.rounds, 2), k: Math.min(p.k, 3) } : p; };
     const capLine = () => tier() === 'mid'
       ? 'You are Life Ledger Assistant, a smart, friendly agent inside a personal planner app (tasks, goals, habits, money, diary, trading, notes).\nCAPABILITIES: answer any general question yourself; read the user\'s real saved data with tools (CALL <tool> {json}); find saved items by meaning (CALL recall); propose add/edit/copy/delete/complete as a plan card that the USER approves. You never change data yourself; the app checks every value you give.\nHOW TO WORK: 1) decide if the message is general, about saved data, a task, or both. 2) If you need data, CALL a tool, read the result, and CALL again if still missing (you may do this several times). 3) Check numbers against the tool results before answering. 4) Be a mentor: give the answer, then one concrete insight or next step. 5) If a detail is unclear or missing, reply ASK <one short question> and wait. Never invent the user\'s data.'
       : 'You are Life Ledger Assistant. Use ONLY the data given. If it is not enough, say so briefly.';
@@ -16949,7 +16950,7 @@ const MCP = (() => {
 const SLASH = [
   { n: 'gemma', a: ['g', 'ai'], d: 'Ask Gemma: always an AI answer' }, { n: 'quick', a: ['q'], d: '⚡ short + fastest' }, { n: 'normal', a: ['n'], d: '⚖️ balanced' }, { n: 'deep', a: ['d'], d: '🔬 detailed analysis' },
   { n: 'save', a: [], d: 'save the last answer' }, { n: 'saved', a: [], d: 'open saved analyses' }, { n: 'download', a: ['dl'], d: 'download the last answer (.md)' },
-  { n: 'mcp', a: ['tools'], d: '🔧 MCP agent: pick a page, create, edit, copy, delete…' }, { n: 'stop', a: [], d: 'stop the AI' }, { n: 'clear', a: [], d: 'clear chat' }, { n: 'think', a: ['t'], d: '🧠 thinking on / off' }, { n: 'view', a: ['side', 'full', 'float'], x: ['side', 'full', 'float'], d: '◨ panel: float / side / full' }, { n: 'help', a: ['?'], d: 'list commands' }];
+  { n: 'mcp', a: ['tools'], d: '🔧 MCP agent: pick a page, create, edit, copy, delete…' }, { n: 'stop', a: [], d: 'stop the AI' }, { n: 'clear', a: [], d: 'clear chat' }, { n: 'fast', a: ['speed', 'lite'], d: '⚡ fast agent: skills + instructions + memory + think off (/fast on|off)' }, { n: 'think', a: ['t'], d: '🧠 thinking on / off' }, { n: 'view', a: ['side', 'full', 'float'], x: ['side', 'full', 'float'], d: '◨ panel: float / side / full' }, { n: 'help', a: ['?'], d: 'list commands' }];
 const slashOf = w => { w = w.toLowerCase(); return SLASH.find(c => c.n === w || c.a.includes(w)); };
 function slashComplete() {
   const inp = $('llAiTxt'), v = inp.value; if (!/^\/\w*$/.test(v) || v === '/') return false;
@@ -17456,6 +17457,7 @@ function ui() {
    <label><input type="checkbox" id="llAiSpeak"> Speak replies</label><label><input type="checkbox" id="llAiConf"> Confirm before changes</label>
    <label><input type="checkbox" id="llAiSteps"> 💬 Step-by-step questions (OFF = Autopilot: AI does everything, asks only final approval)</label>
    <label><input type="checkbox" id="llAiAgentView"> 👁 Show agent work details (OFF = short status + thinking + answer only)</label>
+   <label><input type="checkbox" id="llAiFast"> ⚡ Fast agent (skills, instructions, memory and Think all OFF, fewer rounds; /fast)</label>
    <label><input type="checkbox" id="llAiSkillsOn"> 🧩 Use skills (type /skills)</label>
    <label><input type="checkbox" id="llAiInstr"> 🎯 Send a task-based instruction with every message</label>
    <label><input type="checkbox" id="llAiMem"> 🧠 Agent success memory (learns from approved actions, /memory)</label>
@@ -17518,7 +17520,7 @@ function ui() {
   const bind = (id, k, after) => { const e = $(id), chk = e.type === 'checkbox'; e[chk ? 'checked' : 'value'] = cfg[k];
     e.onchange = () => { cfg[k] = chk ? e.checked : e.value.trim(); SS(k === 'mem' ? 'memon' : k, chk ? (cfg[k] ? '1' : '0') : cfg[k]); after?.(); checkCache(); }; };
   bind('llAiOn', 'on', paint); bind('llAiSpeak', 'speak'); bind('llAiConf', 'confirm');
-  bind('llAiSteps', 'steps', paintQ); bind('llAiAgentView', 'agentview', paintQ); bind('llAiSkillsOn', 'useskills', paintQ); bind('llAiInstr', 'instr', paintQ); bind('llAiMem', 'mem', paintQ); bind('llAiSysOff', 'sysoff', () => setSysOff(cfg.sysoff)); bind('llAiBat', 'bat', paintQ); bind('llAiBatSec', 'batsec', paintQ); bind('llAiBatLow', 'batlow', paintQ);
+  bind('llAiSteps', 'steps', paintQ); bind('llAiAgentView', 'agentview', paintQ); bind('llAiSkillsOn', 'useskills', paintQ); $('llAiFast') && ($('llAiFast').onchange = e => setFast(e.target.checked)); bind('llAiInstr', 'instr', paintQ); bind('llAiMem', 'mem', paintQ); bind('llAiSysOff', 'sysoff', () => setSysOff(cfg.sysoff)); bind('llAiBat', 'bat', paintQ); bind('llAiBatSec', 'batsec', paintQ); bind('llAiBatLow', 'batlow', paintQ);
   bind('llAiHands', 'hands'); bind('llAiLang', 'lang'); bind('llAiEng', 'eng2', unload); { const sm = $('llAiShowModelRow'), bx = $('llAi'); if (sm && bx) { let on = true; try { on = localStorage.getItem('llai_modelrow') !== '0'; } catch (e) {} sm.checked = on; bx.classList.toggle('llai-nomrow', !on); sm.onchange = () => { try { localStorage.setItem('llai_modelrow', sm.checked ? '1' : '0'); } catch (e) {} bx.classList.toggle('llai-nomrow', !sm.checked); }; } }
   { const te = $('llAiTopModel'), se = $('llAiEng'); if (te && se) { te.innerHTML = se.innerHTML; const syncTop = () => { if (te.value !== se.value) te.value = se.value; }; { const f = $('llAiTopFile'), d = $('llAiTopDel'); if (f) f.onclick = () => $('llAiPick').click(); if (d) d.onclick = () => $('llAiDel').click(); } te.onchange = () => { se.value = te.value; se.dispatchEvent(new Event('change', { bubbles: true })); }; se.addEventListener('change', syncTop); syncTop(); setInterval(syncTop, 1500); } } bind('llAiUrl', 'curl'); bind('llAiSrv', 'surl', unload); bind('llAiTok', 'tok'); bind('llAiGKey', 'gkey'); bind('llAiGModel', 'gmodel'); bind('llAiFmt', 'fmt');
   bind('llAiGThink', 'gthink'); bind('llAiShowThink', 'showthink');
@@ -17599,7 +17601,7 @@ function ui() {
   $('llAiDel').onclick = async () => { await unload(); try { await LLAI.deleteAll(); } catch (e) {} checkCache(); say('Downloaded model deleted.', 'sys'); };
   { const sr = document.createElement('div'); sr.className = 'llai-sr'; box.insertBefore(sr, $('llAiSt')); sr.append($('llAiSt'), $('llAiCtx'));
     const mr = document.createElement('div'); mr.className = 'llai-mr'; box.insertBefore(mr, $('llAiModes')); mr.appendChild($('llAiModes'));
-    const mb = document.createElement('button'); mb.id = 'llAiMcpBtn'; mb.title = 'MCP tools: choose what the AI may use'; mb.onclick = openMcp; mr.appendChild(mb); { const hb = document.createElement('button'); hb.id = 'llAiHealthBtn'; hb.textContent = '🩺'; hb.title = 'See every field of every card, find empty ones, fill them'; hb.onclick = openHealth; mr.appendChild(hb); const cb = document.createElement('button'); cb.id = 'llAiColorBtn'; cb.onclick = () => setLlColors(!llColorsOn()); mr.appendChild(cb); setLlColors(llColorsOn()); try { const fit = () => { box.classList.toggle('ll-narrow', box.clientWidth < 470); try { fitRow(); } catch (e) {} }; fit(); new ResizeObserver(fit).observe(box); setTimeout(fit, 300); } catch (e) {} }
+    const mb = document.createElement('button'); mb.id = 'llAiMcpBtn'; mb.title = 'MCP tools: choose what the AI may use'; mb.onclick = openMcp; mr.appendChild(mb); { const fb = document.createElement('button'); fb.id = 'llAiFastBtn'; fb.textContent = '⚡'; let lp = 0, tm = null; fb.onpointerdown = () => { lp = 0; tm = setTimeout(() => { lp = 1; fastCard(); }, 550); }; fb.onpointerup = fb.onpointerleave = () => clearTimeout(tm); fb.onclick = () => { if (lp) { lp = 0; return; } setFast(!cfg.fast); }; mr.appendChild(fb); try { paintQ(); } catch (e) {} } { const hb = document.createElement('button'); hb.id = 'llAiHealthBtn'; hb.textContent = '🩺'; hb.title = 'See every field of every card, find empty ones, fill them'; hb.onclick = openHealth; mr.appendChild(hb); const cb = document.createElement('button'); cb.id = 'llAiColorBtn'; cb.onclick = () => setLlColors(!llColorsOn()); mr.appendChild(cb); setLlColors(llColorsOn()); try { const fit = () => { box.classList.toggle('ll-narrow', box.clientWidth < 470); try { fitRow(); } catch (e) {} }; fit(); new ResizeObserver(fit).observe(box); setTimeout(fit, 300); } catch (e) {} }
     const dock = document.createElement('div'); dock.className = 'llai-dock llai-tools'; const ch = $('llAiChips'), q = box.querySelector('.llai-q'), tl = box.querySelector('.llai-tools'), dv = () => { const x = document.createElement('i'); x.className = 'dv'; return x; };
     const qb = Array.from(q.children), byId = id => qb.find(x => x.id === id);
     box.insertBefore(dock, ch); dock.append(...tl.children, dv(), byId('llAiAnaBtn'), byId('llAiSumBtn'), dv(), ...ch.children, dv(), byId('llAiSavedBtn'), dv(), byId('llAiRoleBtn'), byId('llAiMultiBtn'), byId('llAiMChatBtn'), byId('llAiTalkBtn'), byId('llAiSysBtn'), byId('llAiStepBtn'), byId('llAiViewBtn'), dv(), byId('llAiSkBtn'), byId('llAiHistBtn'), byId('llAiMemBtn')); ch.remove(); q.remove(); tl.remove(); updMcpBadge();
@@ -17635,10 +17637,31 @@ function paintQ() {
   if (a) { a.textContent = cfg.steps ? '💬 Step-by-step' : '🤖 Autopilot'; a.classList.toggle('llq-on', !cfg.steps); a.title = 'Tap to switch: step-by-step questions / autopilot with final approval only'; }
   if (b) { b.textContent = cfg.agentview ? '👁 Details: show' : '🙈 Details: hide'; b.classList.toggle('llq-on', !cfg.agentview); b.title = 'Show or hide the agent work steps'; }
   const c = $('llAiSteps'); if (c) c.checked = cfg.steps; const e = $('llAiAgentView'); if (e) e.checked = cfg.agentview; const k = $('llAiSkillsOn'); if (k) k.checked = cfg.useskills; const i1 = $('llAiInstr'); if (i1) i1.checked = cfg.instr; const m1 = $('llAiMem'); if (m1) m1.checked = cfg.mem;
+  { const fb = $('llAiFastBtn'); if (fb) { fb.textContent = cfg.fast ? '⚡ Fast: ON' : '⚡'; fb.classList.toggle('llq-on', !!cfg.fast); fb.title = 'Fast agent: tap = skills + instructions + memory + think all OFF (tap again to restore). Long-press or /fast = switch each one.'; } const fc = $('llAiFast'); if (fc) fc.checked = !!cfg.fast; }
   document.body.classList.toggle('ll-agent-min', !cfg.agentview); try { paintX(); } catch (e) {}
 }
 function setSteps(v, quiet) { cfg.steps = !!v; SS('steps', v ? '1' : '0'); paintQ(); if (!quiet) say(v ? '💬 Step-by-step is ON (as before): I ask for missing details one by one, then ask before saving.' : '🤖 Autopilot is ON: I fill everything myself (your usual values + sensible defaults) and ask ONE final approval before anything is saved. A detail I truly cannot guess (like a title) is still asked.', 'sys'); }
 function setAgentView(v, quiet) { cfg.agentview = !!v; SS('agentview', v ? '1' : '0'); paintQ(); if (!quiet) say(v ? '👁 Agent details are SHOWN: every step (system guess, tools, checks) is listed.' : '🙈 Agent details are HIDDEN: plain chat only. No tool steps, no "what the AI saw". The 🧠 thinking box still shows when Think is on.', 'sys'); }
+/* ---------- ⚡ Fast agent: skills, instructions and memory are three separate switches; one tap turns all of them (and Think) off, the next tap puts back exactly what you had ---------- */
+cfg.fast = LS('fast') === '1';
+function setFast(v, quiet) {
+  v = !!v;
+  if (v && !cfg.fast) { try { SS('fastprev', JSON.stringify({ useskills: cfg.useskills, instr: cfg.instr, mem: cfg.mem, think: cfg.think })); } catch (e) {}
+    cfg.useskills = cfg.instr = cfg.mem = false; SS('useskills', '0'); SS('instr', '0'); SS('memon', '0'); setThink(false); }
+  else if (!v && cfg.fast) { let p = {}; try { p = JSON.parse(LS('fastprev') || '{}') || {}; } catch (e) {}
+    cfg.useskills = p.useskills !== false; cfg.instr = p.instr !== false; cfg.mem = p.mem !== false; SS('useskills', cfg.useskills ? '1' : '0'); SS('instr', cfg.instr ? '1' : '0'); SS('memon', cfg.mem ? '1' : '0'); if (p.think) setThink(true); }
+  cfg.fast = v; SS('fast', v ? '1' : '0'); paintQ();
+  if (!quiet) say(v ? '⚡ Fast agent is ON: skills, instructions and memory are OFF, Think is OFF, the agent makes at most 2 tool rounds and never re-asks the model to fix its answer. Type /fast to switch any of them back on one by one.' : '🐢 Fast agent is OFF: your earlier settings (skills / instructions / memory / think) are back.', 'sys');
+}
+function fastCard() {
+  const row = (k, lab, on) => ({ label: (on ? '✅ ' : '⬜ ') + lab + ': ' + (on ? 'ON' : 'OFF'), fn: () => { k(); fastCard(); } });
+  chips('⚡ Agent speed. Each switch adds text to every prompt (slower on a phone). Tap to flip:', [
+    { label: cfg.fast ? '🐢 Fast agent: turn OFF (restore)' : '⚡ Fast agent: all OFF at once', fn: () => { setFast(!cfg.fast, true); fastCard(); } },
+    row(() => { cfg.useskills = !cfg.useskills; SS('useskills', cfg.useskills ? '1' : '0'); paintQ(); }, '🧩 Skills', cfg.useskills),
+    row(() => { cfg.instr = !cfg.instr; SS('instr', cfg.instr ? '1' : '0'); paintQ(); }, '🎯 Instructions', cfg.instr),
+    row(() => { cfg.mem = !cfg.mem; SS('memon', cfg.mem ? '1' : '0'); paintQ(); }, '🧠 Memory', cfg.mem),
+    row(() => setThink(!cfg.think), '💭 Think', cfg.think)], 'sys');
+}
 (function wire() { let n = 0; const iv = setInterval(() => { if ($('llAiStepBtn') || ++n > 60) { clearInterval(iv); if ($('llAiStepBtn')) { $('llAiStepBtn').onclick = () => setSteps(!cfg.steps); $('llAiViewBtn').onclick = () => setAgentView(!cfg.agentview); $('llAiSkBtn').onclick = () => showSkills(); $('llAiHistBtn').onclick = () => showHistory(); $('llAiMemBtn').onclick = () => showMemory(); } paintQ(); } }, 300); })();
 
 /* ---------- 3) multiple tasks: add / edit / delete / complete / reopen in ONE request, ONE final approval, ONE undo ---------- */
@@ -18316,6 +18339,7 @@ function roleBlocks(text, l) {                // read-only roles never change da
 /* ---------- slash dispatcher for the new commands ---------- */
 function extraSlash(text) {
   { const mm = text.match(/^\/(res|resources?|prompts?)\b\s*([\s\S]*)$/i); if (mm) return msSlash(mm[1].toLowerCase().startsWith('p') ? 'prompt' : 'res', mm[2].trim()); }
+  const fm = text.match(/^\/(fast|speed|lite)\b\s*(\w*)/i); if (fm) { const a = fm[2].toLowerCase(); if (/^(on|1|yes)$/.test(a)) setFast(true); else if (/^(off|0|no)$/.test(a)) setFast(false); else fastCard(); return true; }
   const m = text.match(/^\/(tasks?|skills?|auto|steps?|agent|notify|alerts?|history|hist|memory|mem|good|bad|aionly|system|battery|talk|just|role|roles|persona|agents|multi|brain|control|modes)\b\s*([\s\S]*)$/i); if (!m) return false;
   const c = m[1].toLowerCase().replace(/s$/, ''), r = m[2].trim(), lw = r.toLowerCase();
   if (c === 'brain' || c === 'control' || c === 'mode') { c2Panel(); return true; }
@@ -18608,7 +18632,7 @@ function c2Voice(t) { if (C2_YES.test(String(t || ''))) c2Grant('spoken yes'); }
 document.addEventListener('click', e => {                                              // only REAL taps count: scripts / the AI cannot fake isTrusted events
   if (!e.isTrusted || !e.target || !e.target.closest) return;
   const b = e.target.closest('.llai-btns button, .llai-plan button');
-  if (b) { if (!/^\s*(❌|🚫|⏭|✏️|No\b|Not now|Cancel|Skip|None|Edit\b|Modify|▶ Keep going)/i.test(b.textContent)) c2Grant('tap: ' + b.textContent.trim().slice(0, 30)); return; }
+  if (b) { if (!/^\s*(❌|🚫|⏭|✏️|⬜|⚡|🐢|✅ [^:]{1,24}: (ON|OFF)|No\b|Not now|Cancel|Skip|None|Edit\b|Modify|▶ Keep going)/i.test(b.textContent)) c2Grant('tap: ' + b.textContent.trim().slice(0, 30)); return; }
   if (e.target.closest('#llAiGo')) { const t = $('llAiTxt'); if (t && C2_YES.test(t.value)) c2Grant('typed yes'); }
 }, true);
 document.addEventListener('keydown', e => { if (e.isTrusted && e.key === 'Enter' && !e.shiftKey && e.target && e.target.id === 'llAiTxt' && C2_YES.test(e.target.value)) c2Grant('typed yes'); }, true);
@@ -18644,7 +18668,7 @@ function c2Atlas(tab, full) {                                                   
 }
 function c2Brief(tab, ek) {                                                            // short playbook added to the system prompt, sized to the model
   try {
-    if (cfg.useskills === false) return '';
+    if (cfg.useskills === false || cfg.fast) return '';
     tab = tab || (ek && ENT[ek] && ENT[ek].tab) || activeTab(); const t = c2Tier(), E = ENT[ek || TAB_ENT[tab]], why = String((typeof MOTIVE !== 'undefined' && MOTIVE[tab]) || '').split(/(?<=\.)\s/)[0], st = c2Style();
     let s = '\nPLAYBOOK for ' + tab + ': ' + why;
     if (t !== 'tiny' && C2_LOGIC[tab]) s += ' ' + C2_LOGIC[tab];
@@ -18678,7 +18702,7 @@ async function c2Review(q, r, x) {
   const p = c2Check(q, r.out, x.sys, x.data); if (!p.length) return r;
   try { r.d.firstChild.textContent += ' · ⚠️ system check'; } catch (e) {}
   say('🛡 System check: ' + p.join('; ') + '.', 'sys');
-  if (c2Tier() === 'tiny' || x.mode === 'quick') { say('The AI answer is kept as it is. Double-check those details, or ask again.', 'sys'); return r; }
+  if (c2Tier() === 'tiny' || x.mode === 'quick' || cfg.fast) { say('The AI answer is kept as it is. Double-check those details, or ask again.', 'sys'); return r; }
   const r2 = await streamAI(() => [{ role: 'system', content: redact(x.sys) }, ...x.hist, { role: 'user', content: x.ask }, { role: 'assistant', content: r.out.slice(0, 700) },
     { role: 'user', content: 'SYSTEM CHECK: ' + p.join('; ') + '. Answer again. Answer ONLY this question: ' + redact(q).slice(0, 300) + '. Use only facts and numbers that are in the data above. If the data does not contain it, say so.' }], { tokens: x.M.tokens, temp: .2, label: x.M.name + ' · 🛡 system-guided retry' });
   if (r2 && !r2.error && r2.out && !c2Check(q, r2.out, x.sys, x.data).length) { say('🛡 The system asked the AI to correct itself. The corrected answer is above; the first one is kept for reference.', 'sys'); return r2; }
