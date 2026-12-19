@@ -2614,6 +2614,18 @@ body.ll-kb #llAi .llai-mr{--tbh:32px}
 body.ll-kb #llAi .llai-mr .llai-modes button,body.ll-kb #llAi .llai-mr #llAiMcpBtn,body.ll-kb #llAi .llai-mr #llAiHealthBtn,body.ll-kb #llAi .llai-mr #llAiColorBtn{height:auto;min-height:0}
 body.ll-kb #llAi .llai-mr #llAiMcpBtn,body.ll-kb #llAi .llai-mr #llAiHealthBtn,body.ll-kb #llAi .llai-mr #llAiColorBtn{height:var(--tbh)}
 @media (max-width:420px){#llAi .llai-mr{--tbh:34px;gap:4px;padding:6px 8px 4px}#llAi .llai-mr .llai-modes button{font-size:10.5px;padding:0 3px;gap:2px}#llAi .llai-mr #llAiMcpBtn{padding:0 8px}}
+/* Fast ⚡ = icon-only square button like 🩺 / 🎨 (no default white box, no text); ON = amber glow, OFF = dim */
+#llAi .llai-mr #llAiFastBtn{flex:0 0 36px;width:36px;height:var(--tbh,36px);min-height:0;box-sizing:border-box;padding:0;margin:0;border-radius:10px;font-size:15px;line-height:1;font-family:inherit;color:var(--text);background:var(--bg3);border:1px solid var(--border);box-shadow:none;cursor:pointer;display:flex;align-items:center;justify-content:center;opacity:.65;filter:grayscale(.55);transition:opacity .15s,border-color .15s,background .15s;-webkit-appearance:none;appearance:none}
+#llAi .llai-mr #llAiFastBtn.llq-on{opacity:1;filter:none;border-color:rgba(245,158,11,.75);background:linear-gradient(135deg,rgba(245,158,11,.30),rgba(234,179,8,.16));box-shadow:0 0 0 1px rgba(245,158,11,.25)}
+#llAi .llai-mr #llAiFastBtn:active{transform:scale(.94)}
+@media (max-width:420px){#llAi .llai-mr #llAiFastBtn{flex-basis:32px;width:32px}}
+/* Agent controls card: aligned 2-column grid; primary / long rows span the full width */
+#llAi .llai-btns.llai-ctl{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+#llAi .llai-btns.llai-ctl button{width:100%;min-width:0;min-height:42px;padding:8px 12px;border-radius:12px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px;line-height:1.2;display:flex;align-items:center}
+#llAi .llai-btns.llai-ctl button:nth-child(1),#llAi .llai-btns.llai-ctl button:nth-child(6),#llAi .llai-btns.llai-ctl button:nth-child(7),#llAi .llai-btns.llai-ctl button:nth-child(8){grid-column:1/-1}
+#llAi .llai-btns.llai-ctl button:first-child,#llAi .llai-btns.llai-ctl button:last-child{justify-content:center;text-align:center;font-weight:700}
+#llAi .llai-btns.llai-ctl button.on{border-color:rgba(34,197,94,.6);background:rgba(34,197,94,.12)}
+#llAi .llai-btns.llai-ctl button.off{opacity:.85}
 @media (max-width:400px){#llAi .llai-mr .llai-modes .mi{display:none}#llAi .llai-mr #llAiMcpBtn{padding:0 6px;font-size:10.5px}}
 /* 2) jump-to-latest button: small, quiet, glassy */
 #llAi #llAiDown{width:28px;height:28px;right:12px;font-size:13px;line-height:1;background:rgba(24,27,38,.82);color:var(--text2);border:1px solid var(--border);box-shadow:0 2px 8px rgba(0,0,0,.35);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);opacity:.92;transition:opacity .15s,border-color .15s}
@@ -17817,7 +17829,7 @@ function paintQ() {
   if (a) { a.textContent = cfg.steps ? '💬 Step-by-step' : '🤖 Autopilot'; a.classList.toggle('llq-on', !cfg.steps); a.title = 'Tap to switch: step-by-step questions / autopilot with final approval only'; }
   if (b) { b.textContent = cfg.agentview ? '👁 Details: show' : '🙈 Details: hide'; b.classList.toggle('llq-on', !cfg.agentview); b.title = 'Show or hide the agent work steps'; }
   const c = $('llAiSteps'); if (c) c.checked = cfg.steps; const e = $('llAiAgentView'); if (e) e.checked = cfg.agentview; const k = $('llAiSkillsOn'); if (k) k.checked = cfg.useskills; const i1 = $('llAiInstr'); if (i1) i1.checked = cfg.instr; const m1 = $('llAiMem'); if (m1) m1.checked = cfg.mem;
-  { const fb = $('llAiFastBtn'); if (fb) { fb.textContent = cfg.fast ? '⚡ Fast: ON' : '⚡'; fb.classList.toggle('llq-on', !!cfg.fast); fb.title = 'Fast agent: tap = skills + instructions + memory + think all OFF (tap again to restore). Long-press or /fast = switch each one.'; } const fc = $('llAiFast'); if (fc) fc.checked = !!cfg.fast; }
+  { const fb = $('llAiFastBtn'); if (fb) { fb.textContent = '⚡'; fb.setAttribute('aria-pressed', cfg.fast ? 'true' : 'false'); fb.classList.toggle('llq-on', !!cfg.fast); fb.title = 'Fast agent is ' + (cfg.fast ? 'ON' : 'OFF') + ': tap = skills + instructions + memory + think all OFF (tap again to restore). Long-press or /fast = switch each one.'; } const fc = $('llAiFast'); if (fc) fc.checked = !!cfg.fast; }
   document.body.classList.toggle('ll-agent-min', !cfg.agentview); try { paintX(); } catch (e) {}
 }
 function setSteps(v, quiet) { cfg.steps = !!v; SS('steps', v ? '1' : '0'); paintQ(); if (!quiet) say(v ? '💬 Step-by-step is ON (as before): I ask for missing details one by one, then ask before saving.' : '🤖 Autopilot is ON: I fill everything myself (your usual values + sensible defaults) and ask ONE final approval before anything is saved. A detail I truly cannot guess (like a title) is still asked.', 'sys'); }
@@ -17834,8 +17846,8 @@ function setFast(v, quiet) {
   if (!quiet) say(v ? '⚡ Fast agent is ON: skills, instructions and memory are OFF, Think is OFF, the agent makes at most 2 tool rounds and never re-asks the model to fix its answer. Type /fast to switch any of them back on one by one.' : '🐢 Fast agent is OFF: your earlier settings (skills / instructions / memory / think) are back.', 'sys');
 }
 function fastCard() {
-  const row = (k, lab, on) => ({ label: (on ? '✅ ' : '⬜ ') + lab + ': ' + (on ? 'ON' : 'OFF'), fn: () => { k(); fastCard(); } });
-  chips('⚡ Agent controls · ' + (cfg.sysoff ? 'AI only' : 'AI + system') + '\n🔧 MCP tools = how the AI gets your data · 🧩 Skills = how to do the task · 🧠 Memory = how the output should look (from your 👍/👎).\nEach switch adds text to every prompt (slower on a phone). Tap to flip:', [
+  const row = (k, lab, on) => ({ label: (on ? '✅ ' : '⬜ ') + lab + ': ' + (on ? 'ON' : 'OFF'), on: !!on, fn: () => { k(); fastCard(); } });
+  const opts = [
     { label: cfg.fast ? '🐢 Fast agent: turn OFF (restore)' : '⚡ Fast agent: all OFF at once', fn: () => { setFast(!cfg.fast, true); fastCard(); } },
     row(() => { cfg.useskills = !cfg.useskills; SS('useskills', cfg.useskills ? '1' : '0'); paintQ(); }, '🧩 Skills', cfg.useskills),
     row(() => { cfg.instr = !cfg.instr; SS('instr', cfg.instr ? '1' : '0'); paintQ(); }, '🎯 Instructions', cfg.instr),
@@ -17843,7 +17855,9 @@ function fastCard() {
     row(() => setThink(!cfg.think), '💭 Think', cfg.think),
     row(() => setSysOff(!cfg.sysoff), '🧠 AI only (system rules OFF)', cfg.sysoff),
     row(() => { const x = MCP.perm(); x.master = x.master === false; MCP.savePerm(x); try { updMcpBadge(); } catch (e) {} }, '🔧 MCP tools (AI reads your data)', MCP.master()),
-    { label: '🔧 Choose which tools / tabs…', fn: () => openMcp() }], 'sys');
+    { label: '🔧 Choose which tools / tabs…', fn: () => openMcp() }];
+  chips('⚡ Agent controls · ' + (cfg.sysoff ? 'AI only' : 'AI + system') + '\n🔧 MCP tools → how the AI gets your data\n🧩 Skills → how to do the task\n🧠 Memory → how the output should look (from your 👍/👎)\nEach switch adds text to every prompt (slower on a phone). Tap to flip:', opts, 'sys');
+  try { const r = lastChips; if (r) { r.classList.add('llai-ctl'); [...r.children].forEach((bt, i) => { if (opts[i] && opts[i].on !== undefined) bt.classList.add(opts[i].on ? 'on' : 'off'); }); } } catch (e) {}      // 2-column grid; ON = green outline, OFF = dim
 }
 (function wire() { let n = 0; const iv = setInterval(() => { if ($('llAiStepBtn') || ++n > 60) { clearInterval(iv); if ($('llAiStepBtn')) { $('llAiStepBtn').onclick = () => setSteps(!cfg.steps); $('llAiViewBtn').onclick = () => setAgentView(!cfg.agentview); $('llAiSkBtn').onclick = () => showSkills(); $('llAiHistBtn').onclick = () => showHistory(); $('llAiMemBtn').onclick = () => showMemory(); } paintQ(); } }, 300); })();
 
