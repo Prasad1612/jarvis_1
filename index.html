@@ -14983,18 +14983,25 @@ function quoteCount(l) {      // "create 3 self-control quotes" -> 3 · "write a
   if (/\b(?:a|an|one|single)\s+(?:[a-z-]+\s+){0,3}?(?:quote|mantra)\b/.test(l) && !/\b(?:quotes|mantras)\b/.test(l)) return 1;
   return 3;
 }
-/* Reads the quotes out of whatever the model wrote: "- x", "* x", "• x", "– x", "1. x", "1) x", plain lines, "quoted" lines, "x — Author". Skips "Here are 3 quotes:" lines. */
+/* Reads the quotes out of whatever the model wrote: JSON ["a","b"] / {"quotes":[..]} / [{"quote":"a"}], "- x", "* x", "• x", "1. x", "1) x", "Quote 1: x", plain lines, "quoted" lines, "x — Author".
+   Skips only real intro / outro lines ("Here are 3 quotes:", "Sure!", "Note: ..."), never a quote that merely starts with a word like Note, Sure, Example or Answer. */
 function parseQuoteLines(out, have, example) {
   const key = x => String(x).toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim(), seen = new Set([...(have || [])].map(key)), res = [], BUL = /^(?:[-–—*•·▪●]+\s*|\(?\d{1,2}[.):]\s*|\d{1,2}\s*[-–—]\s+)/;
-  const intro = /^(?:here(?:'s| is| are)\b|sure\b|okay\b|ok\b|certainly\b|of course\b|these (?:are|quotes)\b|below\b|quotes?\s*[:\-]|note\b|let me know|i hope\b|feel free|example\b|answer\b|response\b|\d{1,2}\s+(?:short\s+|new\s+|original\s+|motivational\s+)*quotes?\b)/i;
+  const intro = /^(?:here(?:'s| is| are)\b|sure[!,.:]|okay[!,.:]|ok[!,.:]|certainly[!,.:]|of course[!,.:]|these (?:are|quotes)\b|below (?:are|is)\b|note\s*[:\-]|let me know|i hope\b|feel free|example\s*[:\-]|answer\s*[:\-]|response\s*[:\-]|\d{1,2}\s+(?:short\s+|new\s+|original\s+|motivational\s+)*quotes?\b)/i;
   if (example) seen.add(key(example));
-  String(out || '').replace(/<\/?(?:think|thinking|answer)>/gi, '\n').replace(/([.!?\u201d"])\s+(?=\d{1,2}[.)]\s+\S)/g, '$1\n').split(/\r?\n/).forEach(raw => {
-    let x = raw.replace(/\*\*|__|`/g, '').trim(); if (!x) return;
+  const jl = [], grab = (v, d) => { if (d > 4 || v == null) return; if (typeof v === 'string') { jl.push(v); return; } if (Array.isArray(v)) { v.forEach(x => grab(x, d + 1)); return; }
+    if (typeof v === 'object') { const f = aiFlat(v), arrs = Object.values(f).filter(Array.isArray); if (arrs.length) { arrs.forEach(a => grab(a, d + 1)); return; }
+      const q = ['quote', 'text', 'content', 'line', 'message', 'saying', 'mantra', 'title', 'name'].map(k => f[k]).find(x => typeof x === 'string' && x.trim()); if (q) jl.push(q); else Object.values(f).forEach(x => { if (x && typeof x === 'object') grab(x, d + 1); }); } };
+  try { parseJSONAll(out).forEach(v => grab(v, 0)); } catch (e) {}
+  const lines = jl.length ? jl : String(out || '').replace(/<\/?(?:think|thinking|answer)>/gi, '\n').replace(/([.!?\u201d"])\s+(?=\d{1,2}[.)]\s+\S)/g, '$1\n').split(/\r?\n/).reduce((a, l) => a.concat(l.split(/\s+\|\s+/)), []);
+  lines.forEach(raw => {
+    let x = String(raw).replace(/\*\*|__|`/g, '').trim(); if (!x) return;
     const listy = BUL.test(x); x = x.replace(BUL, '').trim();
+    x = x.replace(/^(?:quote|quotation|mantra)\s*\d{0,2}\s*[:.\-–—]\s+(?=\S)/i, '');
     if (!listy && (intro.test(x) || /:\s*$/.test(x))) return;
-    x = x.replace(/^[\s"“”‘'«]+/, '').replace(/[\s"“”’'»]+$/, '').replace(/([.!?])\s+[—–-]{1,2}\s*[A-Z][\w.' ]{1,30}$/, '$1').replace(/\s+/g, ' ').trim();
+    x = x.replace(/([.!?]["”’']?)\s+[—–-]{1,2}\s*[A-Z][\w.' ]{1,30}$/, '$1').replace(/^[\s"“”‘'«]+/, '').replace(/[\s"“”’'»]+$/, '').replace(/\s+/g, ' ').trim();
     if (x.length > 170) { const cut = x.slice(0, 170), p = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? ')); x = p > 25 ? cut.slice(0, p + 1) : ''; }
-    const w = x.split(/\s+/).filter(Boolean).length; if (x.length < 12 || w < 3 || w > 32 || /^(?:example|note|author|category|topic)\s*:/i.test(x)) return;
+    const w = x.split(/\s+/).filter(Boolean).length; if (x.length < 8 || w < 2 || w > 32 || /^(?:example|note|author|category|topic)\s*:/i.test(x)) return;
     const k = key(x); if (!k || seen.has(k)) return; seen.add(k); res.push(x); });
   return res;
 }
@@ -15029,7 +15036,7 @@ async function aiQuotes(text, useAI) {            // draft quotes (Gemma if allo
   const gone = () => cards.forEach(c => { if (!c.state) { c.state = 2; c.row.innerHTML = '<i>(replaced)</i>'; } });
   const opts = [{ label: '\u2705 Save all ' + items.length, fn: () => { cards.forEach(c => c.save()); say(`Saved ${cards.filter(c => c.state === 1).length} quote(s) to Motivation. Say "undo" to remove the last one.`); } },
     useAI ? { label: '\ud83d\udd01 Try again', fn: () => { gone(); aiQuotes(text, true); } } : { label: '\ud83e\udd16 Ask ' + aiName() + ' instead', fn: () => { gone(); askLoad(() => aiQuotes(text, true), aiName() + ' will draft the quotes.'); } }, { label: '\u274c None', fn: () => { cards.forEach(c => c.skip()); say('Nothing saved.', 'sys'); } }];
-  choice(`${own ? 'I read' : 'I drafted'} ${items.length} ${cat} quote${items.length > 1 ? 's' : ''}${own ? ' in your message' : ''} for Motivation. Approve each card below, or save them all.` + (asked > 10 && !own ? `\n(You asked for ${asked}; I make at most 10 at a time. Ask again for more.)` : '') + (own ? '' : useAI && fromAI < items.length ? `\n(${aiName()} wrote ${fromAI}; the rest come from the built-in list.)` : useAI ? '' : '\n(From the built-in list. Tap "Ask ' + aiName() + ' instead" for AI-written ones.)')), opts, 'rule');
+  choice(`${own ? 'I read' : 'I drafted'} ${items.length} ${cat} quote${items.length > 1 ? 's' : ''}${own ? ' in your message' : ''} for Motivation. Approve each card below, or save them all.` + (asked > 10 && !own ? `\n(You asked for ${asked}; I make at most 10 at a time. Ask again for more.)` : '') + (own ? '' : useAI && fromAI < items.length ? `\n(${aiName()} wrote ${fromAI}; the rest come from the built-in list.)` : useAI ? '' : '\n(From the built-in list. Tap "Ask ' + aiName() + ' instead" for AI-written ones.)'), opts, 'rule');
   items.forEach(mkCard);
 }
 async function runAI(q, mode = cfg.mode, noGuide) {
@@ -16055,13 +16062,127 @@ function parseLines(out) {                     // "Action: add / Item: task / Ti
   String(out).replace(/<\/?(?:think|thinking|answer)>/gi, '\n').split('\n').forEach(line => {
     line = line.replace(/\*\*|__|`/g, '').replace(/^(\s*(?:[-*•]\s*|\d{1,2}[.)]\s+)?)label\s*:\s*(?=[A-Za-z][A-Za-z /]{1,28}\s*[:=])/i, '$1');
     const m = line.match(/^\s*(?:[-*•]\s*|\d{1,2}[.)]\s+)?([A-Za-z][A-Za-z0-9 /_-]{1,34}?(?:\s*\([^)]{0,30}\))?)\s*[:=]\s*(.+?)\s*$/); if (!m) return;
-    const k = m[1].replace(/\([^)]*\)/g, ' ').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim(), v = m[2].replace(/^["“]|["”]$/g, '').trim();
+    const k = m[1].replace(/\([^)]*\)/g, ' ').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\s+\d{1,2}$/, ''), v = m[2].replace(/^["“]|["”]$/g, '').trim();
     if (k === 'action') { j.action = v.toLowerCase().split(/[\s|,]/)[0]; any = true; } else if (k === 'item' || k === 'entity') j.entity = v.toLowerCase().split(/[\s|,]/)[0]; else if (k === 'target') j.target = v; else if (!/^user$/.test(k) && !(k in j.fields)) { j.fields[k] = v; j._n = (j._n || 0) + 1; } });
   if (!j.action) { const b = String(out).match(/^\s*(add|edit|delete|copy|complete)\b/i); if (b) { j.action = b[1].toLowerCase(); any = true; } }
   return any || j._n >= 1 ? j : null;
 }
-const parseJSONLoose = s => { s = String(s || ''); const i = s.indexOf('{'); if (i < 0) return null; let t = s.slice(i); const k = t.lastIndexOf('}'); t = k > 0 ? t.slice(0, k + 1) : t;
-  for (const c of [t, t + '}', t + '}}', t.replace(/,\s*}/g, '}')]) { try { const o = JSON.parse(c); if (o && typeof o === 'object') return o; } catch (e) {} } return null; };
+/* ===== AI OUTPUT READER v2 =====
+   Reads whatever shape a model writes: one JSON object, a JSON array, several JSON objects, ```json fences, cut-off JSON (token limit),
+   single quotes / trailing commas, flat keys (no "fields" wrapper), any spelling of the title key (Title / Name / Task / Heading / Quote ...),
+   or plain numbered / bulleted lines. Tasks, quotes and every other tab use this ONE reader, so the count you asked for is the count shown. */
+function jsonTry(t) {
+  const a = t.replace(/,\s*([}\]])/g, '$1');
+  let u = a.replace(/\bTrue\b/g, 'true').replace(/\bFalse\b/g, 'false').replace(/\bNone\b/g, 'null').replace(/([{,]\s*)([A-Za-z_][\w ]*?)\s*:/g, '$1"$2":');
+  if (!/"/.test(u)) u = u.replace(/'/g, '"');
+  for (const c of [t, a, u]) { try { return { v: JSON.parse(c) }; } catch (e) {} }
+  return null;
+}
+function parseJSONAll(src) {           // every JSON object / array found in the text, in order (cut-off ones are closed by hand)
+  const s = String(src == null ? '' : src).replace(/<(think|thinking)>[\s\S]*?<\/\1>/gi, ' ').replace(/```[a-zA-Z]*/g, ' '), out = [];
+  for (let i = 0; i < s.length;) {
+    const c = s[i]; if (c !== '{' && c !== '[') { i++; continue; }
+    const st = []; let q = false, j = i, end = -1, bad = false;
+    for (; j < s.length; j++) { const ch = s[j];
+      if (q) { if (ch === '\\') j++; else if (ch === '"') q = false; continue; }
+      if (ch === '"') { q = true; continue; }
+      if (ch === '{' || ch === '[') st.push(ch === '{' ? '}' : ']');
+      else if (ch === '}' || ch === ']') { if (st.pop() !== ch) { bad = true; break; } if (!st.length) { end = j; break; } } }
+    let t = '';
+    if (end >= 0) t = s.slice(i, end + 1);
+    else if (!bad && st.length) {
+      let r = s.slice(i) + (q ? '"' : '');
+      if (st[st.length - 1] === '}') r = r.replace(/,\s*"[^"]*"\s*:\s*$/, '').replace(/"[^"]*"\s*:\s*$/, '').replace(/,\s*"[^"]*"\s*$/, '');
+      t = r.replace(/,\s*$/, '') + st.slice().reverse().join('');
+    }
+    const r = t && jsonTry(t);
+    if (r && r.v && typeof r.v === 'object') { out.push(r.v); i = end >= 0 ? end + 1 : s.length; } else i++;
+  }
+  return out;
+}
+const parseJSONLoose = s => { const all = parseJSONAll(s), o = all.find(x => !Array.isArray(x)); if (o) return o;
+  const a = all.find(x => Array.isArray(x) && x.some(y => y && typeof y === 'object')); return a ? { items: a, tasks: a } : null; };
+const AI_LISTKEYS = /^(?:tasks?|items?|todos?|to do|list|results?|data|entries|records?|quotes?|goals?|habits?|notes?|plans?|output|response|answer|suggestions?|ideas?|lines)$/i;
+function aiFlat(o) {           // {fields:{..}} / {data:{..}} / [{name:'Title',value:'x'}] -> ONE flat object with tidy lower-case keys
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return {};
+  let base = {}; for (const [k, v] of Object.entries(o)) base[String(k).toLowerCase().replace(/[_\-]+/g, ' ').replace(/\s+/g, ' ').trim()] = v;
+  for (const c of ['fields', 'data', 'record', 'item', 'args', 'arguments', 'parameters', 'values', 'details']) {
+    const v = base[c];
+    if (v && typeof v === 'object' && !Array.isArray(v)) { delete base[c]; base = { ...aiFlat(v), ...base }; }
+    else if (Array.isArray(v) && v.length && v.every(x => x && typeof x === 'object' && 'value' in x && (x.name || x.label || x.key || x.field))) {
+      delete base[c]; v.forEach(x => { const k = String(x.name || x.label || x.key || x.field).toLowerCase().trim(); if (!(k in base)) base[k] = x.value; }); }
+  }
+  return base;
+}
+const AI_TITLE_1 = ['title', 'name', 'heading', 'headline', 'header', 'head', 'subject', 'topic', 'task', 'todo', 'to do', 'item', 'text', 'quote', 'summary', 'label', 'goal', 'habit', 'note'];
+function aiTitleOf(o) {        // the title / head the AI meant, whatever it called it
+  if (o == null) return ''; if (typeof o !== 'object') return String(o).trim();
+  const f = aiFlat(o), str = v => typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '';
+  for (const k of AI_TITLE_1) { let s = str(f[k]); if (!s) continue;
+    if (k === 'item') { const lc = s.toLowerCase(); if (lc === String(f.entity || '').toLowerCase() || (typeof ENT !== 'undefined' && ENT[lc])) continue; }
+    return s; }
+  for (const [k, v] of Object.entries(f)) if (/(?:title|name|heading|headline|task|subject)$/.test(k) && str(v)) return str(v);       // "task title", "taskName"
+  return str(f.content) || str(f.description) || '';
+}
+const aiCleanTitle = s => String(s == null ? '' : s).replace(/\*\*|__|`/g, '').replace(/[;|]/g, ' ').replace(/\s+/g, ' ').replace(/^[\s"“”‘'«]+/, '').replace(/[\s"“”’'»]+$/, '').replace(/\.$/, '').trim();
+function aiDate(s) {           // "2026-12-20" / "20/12/2026" / "20 Dec 2026" / "20 Dec" / "tomorrow" -> YYYY-MM-DD (or '')
+  s = String(s == null ? '' : s).trim(); if (!s) return '';
+  const pad = n => String(n).padStart(2, '0'), iso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()), low = s.toLowerCase();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return isNaN(Date.parse(s)) ? '' : s;
+  if (low === 'today') return addDays(0); if (low === 'tomorrow') return addDays(1);
+  let m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/); if (m) { const d = new Date(+m[3], +m[2] - 1, +m[1]); return d.getMonth() === +m[2] - 1 ? iso(d) : ''; }
+  m = s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/); if (m) { const d = new Date(+m[1], +m[2] - 1, +m[3]); return d.getMonth() === +m[2] - 1 ? iso(d) : ''; }
+  if (/[a-z]{3}/i.test(s)) { const t = Date.parse(s); if (!isNaN(t)) { const d = new Date(t); if (!/\b\d{4}\b/.test(s)) d.setFullYear(new Date().getFullYear()); return iso(d); } }
+  return '';
+}
+function aiTextItems(out) {    // plain text: "1. a", "- b", "Title: c" blocks, "d | 2026-12-20 | high" -> [{title,date,time,priority}]
+  const BUL = /^(?:[-–—*•·▪●]+\s*|\(?\d{1,2}[.):]\s*|\d{1,2}\s*[-–—]\s+)/, TK = /^(?:title|name|task|todo|to do|heading|subject|item|goal|habit|quote)$/;
+  const INTRO = /^(?:here(?:'s| is| are)\b|sure[!,.:]|okay[!,.:]|ok[!,.:]|certainly[!,.:]|of course[!,.:]|these (?:are|tasks)\b|below (?:are|is)\b|note\s*[:\-]|let me know|i hope\b|feel free|i['’]?ve\b)/i;
+  const lines = String(out || '').replace(/<\/?(?:think|thinking|answer)>/gi, '\n').replace(/([.!?])\s+(?=\d{1,2}[.)]\s+\S)/g, '$1\n').split(/\r?\n/), items = []; let cur = null;
+  const flush = () => { if (cur && cur.title) items.push(cur); cur = null; };
+  for (const raw of lines) {
+    let x = raw.replace(/\*\*|__|`/g, '').replace(/^#{1,6}\s*/, '').trim(); if (!x) continue;
+    const listy = BUL.test(x); x = x.replace(BUL, '').trim(); if (!x) continue;
+    if (!listy && (INTRO.test(x) || /:\s*$/.test(x))) continue;
+    const kv = /^([A-Za-z][A-Za-z ]{1,20}?)\s*[:=]\s*(.+)$/.exec(x), key = kv ? kv[1].toLowerCase().trim().replace(/\s*\d{1,2}$/, '') : '';
+    if (kv && /^(?:date|due|due date|deadline|when|day)$/.test(key)) { if (cur) cur.date = kv[2].trim(); continue; }
+    if (kv && /^(?:time|at|start|start time)$/.test(key)) { if (cur) cur.time = kv[2].trim(); continue; }
+    if (kv && /^(?:priority|prio|importance|urgency)$/.test(key)) { if (cur) cur.priority = kv[2].trim().toLowerCase(); continue; }
+    if (kv && /^(?:notes?|details?|description|desc|category|tags?|status|why|reason|action|entity|target)$/.test(key)) continue;       // belongs to the item above, never a new item
+    const parts = (kv && TK.test(key) ? kv[2] : x).split(/\s+\|\s+/), it = { title: aiCleanTitle(parts[0]), date: '', time: '', priority: '' };
+    parts.slice(1).forEach(p => { p = p.trim(); if (/^\d{4}-\d{2}-\d{2}$/.test(p)) it.date = p; else if (/^\d{1,2}(?::\d{2})?\s*(?:am|pm)?$/i.test(p) && /[:apm]/i.test(p)) it.time = p; else if (/^(?:high|medium|low|urgent)$/i.test(p)) it.priority = p.toLowerCase(); });
+    flush(); cur = it;
+  }
+  flush(); return items;
+}
+function aiItems(out) {        // ANY AI output -> [{title,date,time,priority}] : {"tasks":[..]} · [..] · {..}{..} · {"items":[{"name":..}]} · plain lines
+  const all = parseJSONAll(out).filter(x => x && typeof x === 'object'); let list = null;
+  const dig = (v, d) => { if (d > 3 || v == null) return null; if (Array.isArray(v)) return v.length ? v : null;
+    if (typeof v !== 'object') return null; const ks = Object.keys(v), ok = a => Array.isArray(a) && a.length && a.every(x => x != null && typeof x !== 'boolean');
+    for (const k of ks) if (AI_LISTKEYS.test(k) && ok(v[k])) return v[k];
+    for (const k of ks) if (ok(v[k]) && v[k].some(x => typeof x === 'string' || (x && typeof x === 'object'))) return v[k];
+    for (const k of ks) if (v[k] && typeof v[k] === 'object' && !Array.isArray(v[k])) { const r = dig(v[k], d + 1); if (r) return r; }
+    return null; };
+  for (const x of all) { const d = dig(x, 0); if (d) list = (list || []).concat(d); else if (!Array.isArray(x) && aiTitleOf(x)) (list = list || []).push(x); }
+  let res;
+  if (list) res = list.map(el => { if (el == null || typeof el === 'boolean') return null; const title = aiCleanTitle(aiTitleOf(el)); if (!title) return null;
+    const f = typeof el === 'object' ? aiFlat(el) : {}, pick = (...ks) => { for (const k of ks) if (f[k] != null && f[k] !== '' && typeof f[k] !== 'object') return String(f[k]).trim(); return ''; };
+    return { title, date: pick('date', 'due', 'due date', 'deadline', 'when', 'day', 'on'), time: pick('time', 'at', 'start', 'start time', 'due time'), priority: pick('priority', 'prio', 'importance', 'urgency').toLowerCase() }; }).filter(Boolean);
+  else res = aiTextItems(out);
+  const seen = new Set(); return res.filter(a => { const k = a.title.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+function planFields(j, E) {    // the field object of a plan: {fields:{..}} OR flat {title:..,date:..} OR [{..}] ; the title is found under any spelling
+  try {
+    if (j && !j.fields && Array.isArray(j.items) && j.items[0] && typeof j.items[0] === 'object') j = { ...j, ...j.items[0] };
+    const own = j && j.fields && typeof j.fields === 'object' && !Array.isArray(j.fields) ? j.fields : {}, f = aiFlat(j), res = { ...own };
+    const META = /^(?:action|entity|target|why|reason|explanation|confidence|tab|intent|ask|message|reply|answer|say|response|thought|thinking|items|tasks)$/;
+    for (const [k, v] of Object.entries(f)) { if (META.test(k) || v == null || v === '' || (typeof v === 'object' && !Array.isArray(v)) || k in res) continue;
+      if (k === 'item' && typeof v === 'string') continue;
+      let ff = null; try { ff = fieldFor(E, k); } catch (e) {} if (ff) res[k] = v; }
+    if (E && E.ti && !Object.keys(res).some(k => { try { const ff = fieldFor(E, k); return ff && ff.k === E.ti; } catch (e) { return false; } })) { const t = aiTitleOf(j); if (t) res[E.ti] = t; }
+    return res;
+  } catch (e) { return j && j.fields && typeof j.fields === 'object' ? j.fields : {}; }
+}
 const bWords = s => (String(s).toLowerCase().match(/[a-z0-9]+/g) || []).filter(w => w.length > 2);
 const grounded = (val, user) => { const w = bWords(val); if (!w.length) return true; const u = ' ' + bWords(user).join(' ') + ' ';
   return w.filter(x => u.includes(' ' + x + ' ') || u.includes(' ' + x.slice(0, Math.max(4, x.length - 2)))).length / w.length >= 0.6; };
@@ -16104,7 +16225,7 @@ function brainValidate(j, text, tab, mode) {
   const v = { A, ek, target: '', fields: {}, dropped: [] }; if (!ek) return v;
   const E = ENT[ek], tg = String(j.target || '').trim(); if (tg && grounded(tg, text)) v.target = tg;
   const low = text.toLowerCase(), nums = (text.replace(/,/g, '').match(/\d+(?:\.\d+)?/g) || []);
-  if (j.fields && typeof j.fields === 'object') for (const [k, raw] of Object.entries(j.fields)) {
+  for (const [k, raw] of Object.entries(planFields(j, E))) {
     const f = fieldFor(E, k); if (!f || v.fields[f.k] !== undefined || raw == null || raw === '' || typeof raw === 'object' && !Array.isArray(raw)) continue;
     const sv = Array.isArray(raw) ? raw.join(', ') : String(raw); let ok = true, pv = parseVal(f, sv, true), why = 'the value could not be read';
     if (pv === undefined) ok = false;
@@ -17760,7 +17881,7 @@ async function batchTasksAI(text) {
       : 'Action: ' + v + '. Each entry is an EXISTING task the user named: copy its title from the list. Never invent tasks.\nEXISTING TASKS: ' + (pool.map(t => '"' + String(t.title).slice(0, 40) + '"').join(' | ') || 'none'));
   let out = ''; try { out = await gen(() => [{ role: 'system', content: redact(sys) }, { role: 'user', content: redact(text).slice(0, 700) + '\nJSON:' }], { tokens: 100 + 45 * Math.min(rule.length, 15), temp: .1, json: true, think: false }); } catch (e) { out = ''; }
   if (userStopped) return true;
-  const j = (typeof parseJSONLoose === 'function' ? parseJSONLoose(out) : null) || {}, arr = (Array.isArray(j.tasks) ? j.tasks : Array.isArray(j) ? j : []).slice(0, 25);
+  const arr = aiItems(out).slice(0, 25);                    // any shape: {"tasks":[..]} · [..] · {..}{..} · name/task/text keys · plain numbered lines
   const wd = s => String(s).toLowerCase().split(/[^a-z0-9\u0B80-\u0BFF]+/).filter(x => x.length >= 3), tl = text.toLowerCase(), said = s => { const w = wd(s); return !w.length || w.some(x => tl.includes(x.slice(0, 5))); };
   const okD = d => /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d)), dateSaid = DATE_SAID.test(text);
   const tm = s => { s = String(s || '').trim(); let k = s.match(/^(\d{1,2}):(\d{2})$/); if (k && +k[1] < 24 && +k[2] < 60) return String(+k[1]).padStart(2, '0') + ':' + k[2]; k = s.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i); if (k) { let h = +k[1] % 12 + (/pm/i.test(k[3]) ? 12 : 0); return String(h).padStart(2, '0') + ':' + (k[2] || '00'); } return ''; };
@@ -17773,14 +17894,14 @@ async function batchTasksAI(text) {
   }
   let adds = arr.map(t => { const title = String(t && t.title || '').replace(/[;|\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120); if (!title) return null;
     let date = String(t.date || '').trim(), pri = String(t.priority || '').toLowerCase();
-    if (!okD(date)) date = today; if (!/^(high|medium|low)$/.test(pri)) pri = 'medium';
+    if (!okD(date)) date = aiDate(date) || today; pri = ({ urgent: 'high', critical: 'high', asap: 'high', normal: 'medium', med: 'medium', moderate: 'medium', minor: 'low' })[pri] || pri; if (!/^(high|medium|low)$/.test(pri)) pri = 'medium';
     return { title, date, time: tm(t.time), priority: pri, src: 'ai' }; }).filter(Boolean);
   if (!adds.length) { if (sysOn) { bubble('⚠️ The AI gave no readable task list, so the system read your list instead.', 'ai', 'sys'); return batchTasks(text, false); } say('⚠️ The AI did not return a readable task list. Try again or rephrase.', 'sys'); return true; }
   if (sysOn) {
     adds = adds.filter(a => { if (said(a.title)) return true; notes.push('"' + a.title + '": not in your message → removed'); return false; });
     adds.forEach(a => { if (a.time && !TIME_SAID.test(text)) { notes.push('"' + a.title + '": the AI wrote time ' + a.time + ' but you gave no time → removed'); a.time = ''; } if (a.priority !== 'medium' && !/\b(high|low|urgent|important|asap|priority)\b/i.test(text)) { notes.push('"' + a.title + '": the AI wrote priority ' + a.priority + ' but you gave none → medium'); a.priority = 'medium'; } });
     adds.forEach(a => { if (!dateSaid && a.date !== today) { notes.push('"' + a.title + '": the AI wrote ' + a.date + ' but you gave no date → today'); a.date = today; } });
-    rule.forEach(it => { const t = stripPri(it); if (t && !adds.some(a => wd(a.title).some(x => t.toLowerCase().includes(x.slice(0, 5))))) { adds.push({ title: t.slice(0, 120), date: today, time: '', priority: explPri(it) || 'medium', src: 'sys' }); notes.push('"' + t + '": the AI left it out → added from your message'); } });
+    rule.forEach(it => { const t = stripPri(it); if (t && !adds.some(a => { const w = wd(t), at = a.title.toLowerCase(); return !w.length || w.filter(x => at.includes(x.slice(0, 5))).length / w.length >= 0.6; })) { adds.push({ title: t.slice(0, 120), date: today, time: '', priority: explPri(it) || 'medium', src: 'sys' }); notes.push('"' + t + '": the AI left it out → added from your message'); } });
   }
   if (!adds.length) { if (sysOn) { bubble('⚠️ The AI gave no readable task list, so the system read your list instead.', 'ai', 'sys'); return batchTasks(text, false); } say('⚠️ The AI did not return a readable task list. Try again or rephrase.', 'sys'); return true; }
   bubble('🤖 The AI read your list: ' + adds.length + ' task' + (adds.length > 1 ? 's' : '') + '.\n' + (sysOn ? (notes.length ? '🛡 System check:\n• ' + notes.join('\n• ') : '🛡 System check: every task and value matches your words.') : '(AI only: the system adds or removes nothing; it only keeps dates, times and priorities in a valid format)') + '\nNothing is saved until you approve.', 'ai', 'ai');
@@ -18589,13 +18710,13 @@ const grpOf = s => { s = String(s).toLowerCase(); return /money|spent|expense|in
 function taskType(q) { q = String(q || ''); let K = null; try { K = mcpClassify(q); } catch (e) {} if (K && K.kind === 'action') return 'action'; const g = grpOf(((K && K.tab) || '') + ' ' + q); return (K && (K.kind === 'analysis' || K.kind === 'mentor') && g === 'general') ? 'analysis' : g; }
 
 /* ---------- D) agent success memory: what worked (approved / saved / 👍) is remembered and reused as a short example ---------- */
-const MEM_K = 'll_ai_mem', STOPW = new Set('the and for with please can you what how this that are was has have from your into about make give show'.split(' '));
+const MEM_K = 'll_ai_mem', MEM_STOPW = new Set('the and for with please can you what how this that are was has have from your into about make give show'.split(' '));
 function memTag(q) { try { const C = skCtx(q); return { tab: C.tab || '', ek: C.ek || '', kind: C.kind }; } catch (e) { return { tab: '', ek: '', kind: '' }; } }   // which tab / item / question type this memory belongs to
 let memTagged = false;
 const memGet = () => { const a = lsJ(MEM_K, []); if (!Array.isArray(a)) return []; if (!memTagged) { try { let ch = false; a.forEach(e => { if (e && e.type !== 'note' && e.tab === undefined) { Object.assign(e, memTag(e.q)); ch = true; } }); memTagged = true; if (ch) lsW(MEM_K, a); } catch (e) {} } return a; };
 const memScore = e => e.ok * 2 - e.cancel - e.fail * 2;
 const memSet = a => { a.sort((x, y) => (memScore(y) + y.t / 1e13) - (memScore(x) + x.t / 1e13)); lsW(MEM_K, a.slice(0, 150)); };
-const wset = s => new Set(String(s).toLowerCase().replace(/[^a-z0-9\u0900-\u097f ]+/g, ' ').split(/\s+/).filter(w => w.length > 2 && !STOPW.has(w)));
+const wset = s => new Set(String(s).toLowerCase().replace(/[^a-z0-9\u0900-\u097f ]+/g, ' ').split(/\s+/).filter(w => w.length > 2 && !MEM_STOPW.has(w)));
 /* one-time cleanup: earlier versions also counted every approved action as a success. Keep only rated answers (act 'answer') and your own notes. */
 try { if (localStorage.getItem('ll_ai_memfix1') !== '1') { const a0 = lsJ(MEM_K, []); if (Array.isArray(a0)) lsW(MEM_K, a0.filter(e => e && (e.type === 'note' || e.act === 'answer'))); localStorage.setItem('ll_ai_memfix1', '1'); } } catch (e) {}
 let memLast = { k: '', o: '', t: 0 };
@@ -18697,7 +18818,7 @@ function setSysOff(v, quiet) {
 function pureValidate(j, text, tab) {
   if (!j) return null; const A = String(j.action || '').toLowerCase().replace('analyze', 'analyse'); if (!B_ACTS.includes(A)) return null;
   const claimed = ENT[String(j.entity || '').toLowerCase()] ? String(j.entity).toLowerCase() : null, ek = claimed || TAB_ENT[tab] || null, v = { A, ek, target: String(j.target || '').trim().slice(0, 120), fields: {}, dropped: [] }; if (!ek) return v;
-  const E = ENT[ek]; if (j.fields && typeof j.fields === 'object') for (const [k, raw] of Object.entries(j.fields)) {
+  const E = ENT[ek]; for (const [k, raw] of Object.entries(planFields(j, E))) {
     const f = fieldFor(E, k); if (!f || v.fields[f.k] !== undefined || raw == null || raw === '' || (typeof raw === 'object' && !Array.isArray(raw))) continue;
     const pv = parseVal(f, Array.isArray(raw) ? raw.join(', ') : String(raw), true); if (pv === undefined) v.dropped.push(k); else v.fields[f.k] = pv; }
   return v;

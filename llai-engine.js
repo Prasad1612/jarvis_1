@@ -232,13 +232,44 @@ function pyCall(src) {      // LFM2.5 style:  fn(a="x", b=2)
   for (const part of splitTop(m[2])) { const i = part.indexOf('='); if (i < 0) continue; args[part.slice(0, i).trim()] = pyVal(part.slice(i + 1)); }
   return { name: m[1], arguments: args }; }
 function mkCall(name, args) { return { id: 'call_' + (++CALLN), type: 'function', function: { name: String(name), arguments: typeof args === 'string' ? args : JSON.stringify(args || {}) } }; }
+function jsonBlocks(s) {      // every {..} / [..] block in s that parses (a block cut off by the token limit is closed by hand)
+  s = String(s || ''); const out = [];
+  for (let i = 0; i < s.length;) {
+    const c = s[i]; if (c !== '{' && c !== '[') { i++; continue; }
+    const st = []; let q = false, j = i, end = -1, bad = false;
+    for (; j < s.length; j++) { const ch = s[j];
+      if (q) { if (ch === '\\') j++; else if (ch === '"') q = false; continue; }
+      if (ch === '"') { q = true; continue; }
+      if (ch === '{' || ch === '[') st.push(ch === '{' ? '}' : ']');
+      else if (ch === '}' || ch === ']') { if (st.pop() !== ch) { bad = true; break; } if (!st.length) { end = j; break; } } }
+    let t = end >= 0 ? s.slice(i, end + 1) : (!bad && st.length ? (s.slice(i) + (q ? '"' : '')).replace(/,\s*$/, '') + st.slice().reverse().join('') : '');
+    let v, ok = false; if (t) for (const x of [t, t.replace(/,\s*([}\]])/g, '$1')]) { try { v = JSON.parse(x); ok = true; break; } catch {} }
+    if (ok && v && typeof v === 'object') { out.push({ v, s: i, e: end >= 0 ? end + 1 : s.length }); i = end >= 0 ? end + 1 : s.length; } else i++;
+  }
+  return out;
+}
+function normCall(o, strict) {   // {name,arguments} | {name,parameters} | {tool,args} | {function:{name,arguments}} | {tool_name,input}
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+  const fn = o.function && typeof o.function === 'object' ? o.function : o;
+  const name = fn.name || fn.tool || fn.tool_name || fn.function_name || (typeof o.function === 'string' ? o.function : '') || o.name || o.tool || '';
+  let args = [fn.arguments, fn.parameters, fn.args, fn.input, o.arguments, o.parameters, o.args, o.input].find(x => x !== undefined);
+  if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = undefined; } }
+  if (!name || typeof name !== 'string' || (strict && (args === undefined || args === null))) return null;
+  return mkCall(name, args && typeof args === 'object' ? args : {});
+}
+function callsIn(v, strict) {    // one call, an array of calls, or {tool_calls:[..]} / {calls:[..]}
+  const arr = Array.isArray(v) ? v : Array.isArray(v && v.tool_calls) ? v.tool_calls : Array.isArray(v && v.calls) ? v.calls : [v];
+  return arr.map(o => normCall(o, strict)).filter(Boolean);
+}
 function parseToolCalls(text) {
   let t = String(text || ''), calls = [];
-  t = t.replace(/<tool_call>\s*([\s\S]*?)\s*(?:<\/tool_call>|$)/g, (all, body) => { try { const j = JSON.parse(body.trim().replace(/^```(?:json)?|```$/g, '')); if (j && j.name) { calls.push(mkCall(j.name, j.arguments || j.parameters || {})); return ''; } } catch {} return all; });
+  t = t.replace(/<(tool_call|function_call|tool_use)>\s*([\s\S]*?)\s*(?:<\/\1>|$)/g, (all, tag, body) => { const got = []; jsonBlocks(body).forEach(b => got.push(...callsIn(b.v, false))); if (got.length) { calls.push(...got); return ''; } return all; });
   t = t.replace(/<\|tool_call_start\|>\s*([\s\S]*?)\s*(?:<\|tool_call_end\|>|$)/g, (all, body) => { const inner = body.trim().replace(/^\[|\]$/g, ''); const got = splitTop(inner).map(pyCall); if (got.length && got.every(Boolean)) { got.forEach(g => calls.push(mkCall(g.name, g.arguments))); return ''; } return all; });
-  if (!calls.length) {   // markers already stripped: bare "[fn(a=1)]" or a bare JSON object
-    const b = /^\s*\[\s*([A-Za-z_][\w.\-]*\([\s\S]*\))\s*\]\s*$/.exec(t); if (b) { const got = splitTop(b[1]).map(pyCall); if (got.length && got.every(Boolean)) { got.forEach(g => calls.push(mkCall(g.name, g.arguments))); t = ''; } }
-    else { const j = /^\s*(\{[\s\S]*\})\s*$/.exec(t); if (j) { try { const o = JSON.parse(j[1]); if (o && o.name && (o.arguments || o.parameters)) { calls.push(mkCall(o.name, o.arguments || o.parameters)); t = ''; } } catch {} } } }
+  if (!calls.length) {   // markers already stripped: bare "[fn(a=1)]", or bare JSON (object / array / several objects) that is ONLY tool calls
+    const b = /^\s*\[\s*([A-Za-z_][\w.\-]*\([\s\S]*\))\s*\]\s*$/.exec(t);
+    if (b) { const got = splitTop(b[1]).map(pyCall); if (got.length && got.every(Boolean)) { got.forEach(g => calls.push(mkCall(g.name, g.arguments))); t = ''; } }
+    else { const bl = jsonBlocks(t.replace(/```[a-zA-Z]*/g, ' ')); if (bl.length) { const rest = bl.reduceRight((s, x) => s.slice(0, x.s) + ' ' + s.slice(x.e), t.replace(/```[a-zA-Z]*/g, ' ')).replace(/[\s,;]+/g, '');
+      const got = []; bl.forEach(x => got.push(...callsIn(x.v, true))); if (got.length && !rest) { calls.push(...got); t = ''; } } } }
   return { text: t.trim(), calls };
 }
 function withToolPrompt(messages, tools) {
