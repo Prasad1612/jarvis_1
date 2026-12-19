@@ -269,7 +269,7 @@ const PLAN_INSTR = '\n\n(Before replying, write 1 to 3 short sentences of privat
 const tidyPlan = t => { let s = stripSpecial(t).replace(/<\/?(?:thinking|think|answer|reasoning)>/gi, '').trim(); const L = labelSplit(s); if (L) s = L.thought; return cleanReason(s).replace(/^\s*(?:\d+[.)]|[-*•])\s*/gm, '').replace(/\n{2,}/g, '\n').trim().slice(0, 700); };
 async function thinkTwoStep(w, m, msgs, o, E, P) {
   const last = msgs[msgs.length - 1], base = msgs.slice(0, -1);
-  const stream = async (req, cb) => { let acc = ''; for await (const ch of await w.createChatCompletion({ ...req, stream: true, ...(m.nocache ? { cache_prompt: false } : {}) })) {
+  const stream = async (req, cb) => { let acc = ''; for await (const ch of await w.createChatCompletion({ ...req, stream: true, abortSignal: o.signal, ...(m.nocache ? { cache_prompt: false } : {}) })) {
       if (o.signal && o.signal.aborted) break; const t = ch && ch.choices && ch.choices[0] && ch.choices[0].delta && ch.choices[0].delta.content; if (t) { acc += t; cb && cb(acc); } } return acc; };
   let plan = '';
   try { plan = tidyPlan(await stream({ messages: [...base, { role: last.role, content: String(last.content) + PLAN_INSTR }], max_tokens: 110, temperature: 0.3, top_k: 40, top_p: 0.9, repeat_penalty: 1.15 },
@@ -363,6 +363,7 @@ const ADAPT = {
         if (think && !native) return shape(await thinkTwoStep(w, m, msgs, o, effective(m.id, false), P), o, false, true);      // Granite / LFM2.5: plan first, then answer
         const temp = plain ? E.temp : tools ? Math.min(o.temp == null ? 0.2 : o.temp, 0.3) : (o.temp == null ? Math.min(E.temp, 0.4) : o.temp);
         const req = { messages: msgs, max_tokens: (o.maxTokens || 256) + (think ? P.extraThink : 0), stream: true, temperature: temp, top_k: E.k, top_p: E.p,
+          return_progress: true,                                       // prompt_progress chunks while the prompt is read: shown in the UI so a slow phone does not look frozen
           chat_template_kwargs: { enable_thinking: native },           // the model's OWN template decides how thinking is switched (Qwen3 / Qwen3.5)
           reasoning_format: 'none',                                    // keep <think>…</think> in the text so shape() can show it in the thinking box
           ...(m.nocache ? { cache_prompt: false } : {}),               // hybrid (conv / Mamba) state cannot be partly reused
@@ -371,7 +372,7 @@ const ADAPT = {
         const run = async r => {
           const abortP = new Promise(res => { if (!o.signal) return; if (o.signal.aborted) res('A'); else o.signal.addEventListener('abort', () => res('A'), { once: true }); });      // Stop button: do not wait for the next token
           const nap = ms => new Promise(res => setTimeout(res, ms));
-          const firstP = w.createChatCompletion(r, { abortSignal: o.signal });
+          const firstP = w.createChatCompletion({ ...r, abortSignal: o.signal });      // wllama 3: ONE options object, abortSignal goes INSIDE it (a 2nd argument is ignored, so Stop never reached the engine and the old answer kept running)
           const first = await Promise.race([firstP, abortP]);
           if (first === 'A') { await Promise.race([firstP.catch(() => {}), nap(45000)]); return; }      // Stop while reading the prompt: the UI is already free, but this promise ends only when the engine is really idle, so the next message does not queue behind it
           const it = first[Symbol.asyncIterator]();
@@ -380,7 +381,9 @@ const ADAPT = {
             if (nx === 'A') { await Promise.race([np.catch(() => {}), nap(45000)]); try { await Promise.race([Promise.resolve(it.return && it.return()).catch(() => {}), nap(5000)]); } catch {} break; }
             if (nx.done) break; const ch = nx.value;
             if (o.signal && o.signal.aborted) break;
+            if (ch && ch.prompt_progress && ch.prompt_progress.total) { const pp = ch.prompt_progress; S.prog = 'prompt ' + Math.min(pp.total, pp.processed + (pp.cache || 0)) + '/' + pp.total + ' tokens'; }
             const d = ch && ch.choices && ch.choices[0] && ch.choices[0].delta; if (!d) continue;
+            if (d.content || d.reasoning_content) S.prog = '';
             if (d.reasoning_content) reason += d.reasoning_content;
             if (d.content) part += d.content;
             if (d.tool_calls) for (const t of d.tool_calls) { const i = t.index == null ? tc.length : t.index; const c = tc[i] || (tc[i] = { id: '', type: 'function', function: { name: '', arguments: '' } });
@@ -669,7 +672,7 @@ async function generate1(messages, o = {}) {
     return String(r || '').trim();
   }
   catch (e) { if (CRASH.test(fmtErr(e))) S.crashId = S.id; throw new Error(fmtErr(e)); }
-  finally { S.busy = false; }
+  finally { S.busy = false; S.prog = ''; }
 }
 /* file name -> family -> engine id. Order matters: Qwen3.5 / Qwen2.5 before Qwen3 (Qwen2.5 is only matched so it can be refused). */
 const FAMS = [['qwen35', /qwen[-_ .]?3[-_.]?5/i], ['qwen25', /qwen[-_ .]?2[-_.]?5/i], ['qwen3', /qwen[-_ .]?3/i], ['lfm', /lfm[-_ .]?2/i], ['granite', /granite/i]];
@@ -780,7 +783,7 @@ const sampling = { official, effective, get: id => userSamp(id),
   reset(id) { ls.del('s_' + id); }, resetAll() { for (const id in MODELS) ls.del('s_' + id); } };
 window.LLAI = { sampling, MODELS, saved, abort, load, unload, generate, chat, parseToolCalls, importFile, info, selfTest, deleteAll, resetBad, register, caps, hooks: H,
   setPerf(v) { ls.set('perf', v); }, get perf() { return perfName(); }, get loaded() { return !!S.h; }, get ctx() { return S.ctx; }, get active() { return S.id ? MODELS[S.id] : null; },
-  get activeId() { return S.id; }, get features() { return { ...(S.feat || {}), rich: !!(S.h && S.h.rich) }; }, get thought() { return S.thought; }, media: MEDIA,
+  get activeId() { return S.id; }, get prog() { return S.prog || ''; }, get features() { return { ...(S.feat || {}), rich: !!(S.h && S.h.rich) }; }, get thought() { return S.thought; }, media: MEDIA,
   mtpLine() {                                                           // did speculative decoding really run? (counters arrive with the last chunk of a turn)
     if (!S.feat || !S.feat.mtp) return ''; const st = S.stats; if (!st) return '⚡ MTP on';
     const f = {}; (function walk(x) { if (!x) return; Object.entries(x.metrics || {}).forEach(([k, v]) => { f[k] = (f[k] || 0) + (Number(v) || 0); }); (x.substats || []).forEach(walk); })(st);
