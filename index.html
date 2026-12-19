@@ -14898,9 +14898,10 @@ function choice(text, opts, src = 'rule', danger = false) {
   if (!multiKeep) expire(); const d = bubble(text, 'ai', src), row = document.createElement('div'); row.className = 'llai-btns' + (danger ? '' : '');
   const settle = i => { if (d._done) return; d._done = true; if (pending && pending.d === d) pending = null; row.innerHTML = '<i>' + esc(opts[i].label) + '</i>'; try { memChoice(text, opts, i); } catch (e) {} opts[i].fn(); };
   opts.forEach((o, i) => { const b = document.createElement('button'); b.textContent = o.label; if (danger && i === 0) b.className = 'danger'; b.onclick = () => settle(i); row.appendChild(b); });
-  d.appendChild(row); pending = { d, row, n: opts.length, settle }; $('llAiLog').scrollTop = 1e9; speak(text);
+  d.appendChild(row); pending = { d, row, n: opts.length, settle, opts }; $('llAiLog').scrollTop = 1e9; speak(text);
 }
-const YES = /^(yes|yeah|yep|ok|okay|sure|confirm|do it|go ahead)$/, NO = /^(no|nope|cancel|never mind|don't)$/;
+const YES = /^(yes|yeah|yep|y|ok|okay|sure|confirm|approve|approved|save|do it|go ahead|yes please|yes do it)$/, NO = /^(no|nope|n|cancel|reject|rejected|skip|no thanks|never mind|don't)$/;
+const NEGLAB = o => /^\s*(❌|🚫|⏭|⏹ No|No\b|Not now|Cancel|Skip|None|▶ Keep going|Keep going|🗑 Delete it)/i.test(String(o && o.label || ''));   // which buttons mean "no"
 
 /* ---------- model: remember it, and only ever ASK before loading ---------- */
 const remembered = () => { try { return JSON.parse(LS('model') || 'null'); } catch (e) { return null; } };
@@ -17012,7 +17013,7 @@ async function handle0(text, opt) {
   if (!opt?.again) bubble(text, 'me'); { const fx = (cfg.sysoff || cfg.talk) ? text : fuzzyFix(text); if (fx !== text) { bubble('✏️ Read as: ' + fx, 'ai', 'sys'); text = fx; } } const l = text.toLowerCase().replace(/[.!?]+$/, ''); lastQ = text;
   if (/^(stop|quiet|stop listening)$/.test(l)) { expire(); stopVoice(); if (busy || reqDepth > 0) stopAI(); return void bubble('Stopped.', 'ai', 'sys'); }
   if (cfg.talk && !/^\/\w/.test(text)) return talkChat(text);   // plain text = model; any /command (e.g. /help) still runs as a command
-  if (pending && !opt?.multi) { if (YES.test(l)) return pending.settle(0); if (NO.test(l)) return pending.settle(pending.n - 1); expire(); }
+  if (pending && !opt?.multi) { if (YES.test(l)) { const i = pending.opts.findIndex(o => !NEGLAB(o)); if (i >= 0) return pending.settle(i); } else if (NO.test(l)) { const i = pending.opts.findIndex(NEGLAB); if (i >= 0) return pending.settle(i); } expire(); }   /* yes = first button that is not a "no"; no = the button that says no/cancel (never just the last one) */
   if (form && !/^\//.test(text) && agent(text)) return;                                   // a typed answer to a follow-up question (so yes / ok never re-runs the last request)
   { const dq = text.match(/^\/decide\b\s*([\s\S]*)$/i); if (dq && window.LLDM) return void LLDM.open(dq[1].trim()); }
   if (text === '/') return say(HELP);                                                   // lone "/" = show the command list, not an AI question
@@ -18599,7 +18600,7 @@ function c2Tier() { try { const t = (window.LLBRAIN || BRAIN).tier(); return t =
 
 /* ---------- 1) 🛡 approval firewall ---------- */
 const C2A = { until: 0, why: '' };
-const C2_YES = /^\s*(yes|yeah|yep|y|ok|okay|sure|confirm|do it|go ahead|save|approve|approved)\s*[.!]?\s*$/i;
+const C2_YES = /^\s*(yes|yeah|yep|y|ok|okay|sure|confirm|do it|go ahead|save|approve|approved|yes please|yes do it)\s*[.!]?\s*$/i;
 function c2Audit(ok, what) { const a = c2J(C2K.audit, []); a.unshift({ t: Date.now(), ok: ok ? 1 : 0, w: String(what).slice(0, 110) }); c2W(C2K.audit, a.slice(0, 60)); }
 function c2Grant(why) { C2A.until = Date.now() + 8000; C2A.why = why; }                 // one human gesture = 8 seconds of permission
 function c2Allow(what) { const ok = Date.now() < C2A.until; c2Audit(ok, (ok ? 'approved by you (' + C2A.why + ') → ' : 'BLOCKED, no approval → ') + what); return ok; }
@@ -18607,7 +18608,7 @@ function c2Voice(t) { if (C2_YES.test(String(t || ''))) c2Grant('spoken yes'); }
 document.addEventListener('click', e => {                                              // only REAL taps count: scripts / the AI cannot fake isTrusted events
   if (!e.isTrusted || !e.target || !e.target.closest) return;
   const b = e.target.closest('.llai-btns button, .llai-plan button');
-  if (b) { if (!/^\s*(❌|🚫|⏭|No\b|Cancel|Skip|None)/i.test(b.textContent)) c2Grant('tap: ' + b.textContent.trim().slice(0, 30)); return; }
+  if (b) { if (!/^\s*(❌|🚫|⏭|✏️|No\b|Not now|Cancel|Skip|None|Edit\b|Modify|▶ Keep going)/i.test(b.textContent)) c2Grant('tap: ' + b.textContent.trim().slice(0, 30)); return; }
   if (e.target.closest('#llAiGo')) { const t = $('llAiTxt'); if (t && C2_YES.test(t.value)) c2Grant('typed yes'); }
 }, true);
 document.addEventListener('keydown', e => { if (e.isTrusted && e.key === 'Enter' && !e.shiftKey && e.target && e.target.id === 'llAiTxt' && C2_YES.test(e.target.value)) c2Grant('typed yes'); }, true);
@@ -18698,7 +18699,7 @@ function c2TempDone(ag, ran) {
   const keep = () => { agSet(agGet().map(x => x.id === ag.id ? Object.assign({}, x, { temp: false, auto: true, kept: true }) : x)); say('💾 Saved sub agent "' + ag.name + '" for future tasks. Manage it in /agents.', 'sys'); };
   const del = () => { agSet(agGet().filter(x => x.id !== ag.id)); say('🗑 Temporary sub agent "' + ag.name + '" deleted.', 'sys'); };
   const K1 = { label: '💾 Keep it', fn: keep }, D1 = { label: '🗑 Delete it', fn: del };
-  choice('🧩 Temporary sub agent "' + ag.name + '" finished its work. Keep it for future tasks?\nAI suggests: ' + (rec ? 'KEEP (you asked about this area ' + seen[tab] + ' times).' : 'DELETE (first time for this area; I suggest keeping it if it comes up again).'), rec ? [K1, D1] : [D1, K1], 'sys');
+  choice('🧩 Temporary sub agent "' + ag.name + '" finished its work. Keep it for future tasks?\nAI suggests: ' + (rec ? 'KEEP (you asked about this area ' + seen[tab] + ' times).' : 'DELETE (first time for this area; I suggest keeping it if it comes up again).'), [K1, D1], 'sys');
 }
 { const _mr = multiRun; multiRun = async function (q, mode, K) {
   if (!multiOn()) return false; c2TempClean(); let tmp = null;

@@ -335,7 +335,7 @@ const ADAPT = {
     let paths = null; try { paths = (await import(base + 'wasm-from-cdn.js')).default; } catch {}
     const w = new Wllama(paths || { default: base + 'wasm/wllama.wasm' });
     const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent), cores = navigator.hardwareConcurrency || 4, P = perf(mobile, cores);
-    const safe = !!(opt._safe || ls.get('safe_' + (m.id || '')) === '1');                 // after a crash: smaller window, smaller batches, 1 thread
+    const safeTs = +ls.get('safe_' + (m.id || '')) || 0, safe = !!(opt._safe || (safeTs > 1e12 && Date.now() - safeTs < 3 * 864e5));   // safe mode (1 thread, small window) lasts 3 days after a crash, then the full speed is tried again; old permanent '1' flags are ignored                 // after a crash: smaller window, smaller batches, 1 thread
     const ctx = safe ? Math.min(1024, P.ctxCap) : Math.min(m.tier === 'small' ? (mobile ? 2048 : 4096) : (mobile ? 1536 : 4096), P.ctxCap);
     const batch = safe ? 32 : P.batch, threads = safe ? 1 : (m.tier === 'small' ? P.threads : (mobile ? Math.min(4, Math.max(2, cores >> 1)) : Math.max(2, Math.min(8, cores - 2))));
     /* wllama 3.1+ offloads EVERY layer to WebGPU unless told otherwise. On phones, and for the hybrid conv / Mamba models (LFM2.5, Granite 4.0 H), that path aborts with "wllama has crashed".
@@ -352,7 +352,7 @@ const ADAPT = {
     } catch (e) { try { w.exit(); } catch {} throw e; }
     finally { clearInterval(tick); clearTimeout(dog); }
     const fam = m.fam || '';
-    return { ctx, feat: { think: !!m.think, tools: m.tools === 'native' }, rich: !!m.rich, close() { try { w.exit(); } catch {} },
+    return { ctx, feat: { think: !!m.think, tools: m.tools === 'native' }, rich: !!m.rich, run: { threads, batch, ctx, iso: !!self.crossOriginIsolated, safe, gpu: gpuLayers > 0 }, close() { try { w.exit(); } catch {} },
       async gen(msgs, o) {
         if (o.json && o.think && m.think === 'native' && !(o.tools && o.tools.length)) o = { ...o, json: false, _soft: true };      // Think ON in an agent step: a JSON grammar cannot think, so ask for JSON in words instead; the caller parses it loosely
         let part = '', reason = '';
@@ -570,8 +570,9 @@ async function unload() {            // also cancels a running download, load or
 }
 const alive = epoch => { if (epoch !== S.epoch) throw new Error('Cancelled'); };
 const featKey = o => JSON.stringify([o.vision !== false, o.audio !== false, o.mtp !== false]);
-const featTail = () => { const f = S.feat || {}; if (!S.h || !S.h.rich) return ''; const on = [f.think && 'thinking', f.vision && 'image+video', f.audio && 'audio', f.mtp && 'MTP'].filter(Boolean);
-  return ' · ' + on.join(' · ') + (f.dropped && f.dropped.length ? ' (not loaded: ' + f.dropped.map(x => x.split(' (')[0]).join(', ') + ')' : ''); };
+const runTail = () => { const r = S.h && S.h.run; if (!r) return ''; return ' · ' + (r.gpu ? 'WebGPU' : r.iso ? r.threads + ' CPU threads' : '⚠️ 1 CPU thread (page not isolated: close and reopen the app once to get ' + r.threads + ')') + ' · window ' + r.ctx + (r.safe ? ' · ⚠️ SAFE MODE (slow, after a crash; Retry all engines clears it)' : ''); };
+const featTail = () => { const f = S.feat || {}; if (!S.h || !S.h.rich) return runTail(); const on = [f.think && 'thinking', f.vision && 'image+video', f.audio && 'audio', f.mtp && 'MTP'].filter(Boolean);
+  return ' · ' + on.join(' · ') + (f.dropped && f.dropped.length ? ' (not loaded: ' + f.dropped.map(x => x.split(' (')[0]).join(', ') + ')' : '') + runTail(); };
 async function start(id, opt, explicit, epoch) {
   const m = MODELS[id]; H.status('Preparing ' + m.label + '…');
   const phone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent), heavy = phone && !m.noFile && (m.full || (m.engine === 'wllama3' && m.mb > 1500));
@@ -646,7 +647,7 @@ async function generate(messages, o = {}) {
     const id = S.crashId, m = MODELS[id]; S.crashId = null; await close();
     if (!m || m.full) { throw new Error(fmtErr(e) + ' (the model was unloaded; ask again to reload it)'); }
     H.status('Engine crashed, reloading ' + m.label + ' in safe mode…');
-    try { await load(id, { _safe: true }); const r = await generate1(messages, { ...o, think: false, maxTokens: Math.min(o.maxTokens || 160, 160), _retry: 1 }); ls.set('safe_' + id, '1'); return r; }
+    try { await load(id, { _safe: true }); const r = await generate1(messages, { ...o, think: false, maxTokens: Math.min(o.maxTokens || 160, 160), _retry: 1 }); ls.set('safe_' + id, String(Date.now())); return r; }
     catch (e2) { await close(); markBad(id); ls.del('safe_' + id);
       throw new Error(fmtErr(e2) + ' · ' + m.label + ' crashed twice on this device, so it was unloaded and will not be picked automatically. Try another model (Qwen3 0.6B or Gemma 3 270M GGUF), or the .litertlm version if your phone has WebGPU.'); }
   }
