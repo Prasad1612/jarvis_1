@@ -17034,7 +17034,7 @@ async function handle0(text, opt) {
   { const sn = !cfg.talk && (text.match(/^(?:please\s+)?(create|add|new|make|edit|update|modify|change|copy|duplicate|clone|delete|remove)\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:ai\s+|agent\s+)?skill\b\s*(?:called\s+|named\s+)?([\s\S]*)$/i)); if (sn) return skillNL(sn[1], sn[2]); if (/^\/confirm\b/i.test(text)) { const w = text.replace(/^\/confirm\s*/i, '').toLowerCase(); if (/^(off|0|no)$/.test(w)) SS('confirm', '0'); else if (/^(on|1|yes)$/.test(w)) SS('confirm', '1'); return say('🤔 Double-check is ' + (LS('confirm') === '0' ? 'OFF' : 'ON (I ask you when the rules and the AI disagree, or when I cannot tell what to change)') + '. Use /confirm on or /confirm off.', 'sys'); }
   if (!cfg.talk && /^(?:show|list|open)\s+(?:my\s+)?(?:ai\s+)?skills$/i.test(text)) return showSkills(); }
   if (window.__llaiChit && !/^\//.test(text) && window.__llaiChit.test(text.trim())) { curQ = text; return askLoad(() => runAI(text, cfg.mode, true), 'This goes to the AI model (' + MODES[cfg.mode].name + ').'); }   // small talk ("Hello", "Hai, hello..", "thanks") is only ever a chat: never a rule, an "Understood as" rewrite or a create-entry plan, even with the Money tab open. Placed after /help so "what can you do" still shows the help text
-  curQ = text; { const xs = extraSlash(text); if (xs) return xs; } if (!cfg.sysoff && batchTasks(text, false)) return;
+  curQ = text; { const xs = extraSlash(text); if (xs) return xs; } if (cfg.route === 'ai' && !/^\//.test(text) && isBulkTasks(text)) return askLoad(() => batchTasksAI(text), 'The AI will read your task list, then you approve once.'); if (!cfg.sysoff && batchTasks(text, false)) return;
   let ask = null, mode = cfg.mode, m, aiOnlyAsk = false, forceAI = false;
   if ((m = text.match(/^\/([\w?]+)\s*([\s\S]*)$/))) {
     const c = slashOf(m[1]); if (!c) return say(`Unknown command /${m[1]}. Type / to see the list.`, 'sys');
@@ -17655,12 +17655,15 @@ function setFast(v, quiet) {
 }
 function fastCard() {
   const row = (k, lab, on) => ({ label: (on ? '✅ ' : '⬜ ') + lab + ': ' + (on ? 'ON' : 'OFF'), fn: () => { k(); fastCard(); } });
-  chips('⚡ Agent speed. Each switch adds text to every prompt (slower on a phone). Tap to flip:', [
+  chips('⚡ Agent controls · ' + (cfg.sysoff ? 'AI only' : 'AI + system') + '\n🔧 MCP tools = how the AI gets your data · 🧩 Skills = how to do the task · 🧠 Memory = how the output should look (from your 👍/👎).\nEach switch adds text to every prompt (slower on a phone). Tap to flip:', [
     { label: cfg.fast ? '🐢 Fast agent: turn OFF (restore)' : '⚡ Fast agent: all OFF at once', fn: () => { setFast(!cfg.fast, true); fastCard(); } },
     row(() => { cfg.useskills = !cfg.useskills; SS('useskills', cfg.useskills ? '1' : '0'); paintQ(); }, '🧩 Skills', cfg.useskills),
     row(() => { cfg.instr = !cfg.instr; SS('instr', cfg.instr ? '1' : '0'); paintQ(); }, '🎯 Instructions', cfg.instr),
     row(() => { cfg.mem = !cfg.mem; SS('memon', cfg.mem ? '1' : '0'); paintQ(); }, '🧠 Memory', cfg.mem),
-    row(() => setThink(!cfg.think), '💭 Think', cfg.think)], 'sys');
+    row(() => setThink(!cfg.think), '💭 Think', cfg.think),
+    row(() => setSysOff(!cfg.sysoff), '🧠 AI only (system rules OFF)', cfg.sysoff),
+    row(() => { const x = MCP.perm(); x.master = x.master === false; MCP.savePerm(x); try { updMcpBadge(); } catch (e) {} }, '🔧 MCP tools (AI reads your data)', MCP.master()),
+    { label: '🔧 Choose which tools / tabs…', fn: () => openMcp() }], 'sys');
 }
 (function wire() { let n = 0; const iv = setInterval(() => { if ($('llAiStepBtn') || ++n > 60) { clearInterval(iv); if ($('llAiStepBtn')) { $('llAiStepBtn').onclick = () => setSteps(!cfg.steps); $('llAiViewBtn').onclick = () => setAgentView(!cfg.agentview); $('llAiSkBtn').onclick = () => showSkills(); $('llAiHistBtn').onclick = () => showHistory(); $('llAiMemBtn').onclick = () => showMemory(); } paintQ(); } }, 300); })();
 
@@ -17671,7 +17674,44 @@ const normT = x => String(x).replace(/\b(?<!at )(\d{1,2}(?::\d{2})?\s*(?:am|pm))
 const splitList = s => String(s).split(/\r?\n|;|\|/).flatMap(x => x.split(/\s*,\s+/)).map(x => x.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim()).filter(Boolean);
 const explPri = s => { const m = String(s).match(/\b(high|medium|low)\b/i); return m ? m[1].toLowerCase() : /\b(urgent|important|asap)\b/i.test(s) ? 'high' : ''; };
 const explDate = (o, s) => (o && o.date && (o.date !== addDays(0) || /\btoday\b/i.test(s))) ? o.date : '';
-function batchTasks(text, forced) {
+/* ---------- bulk tasks through the AI: the model writes the task list, the system checks it (AI + system only), you approve ONCE ---------- */
+const BT_RX = /^(add|create|new|make|delete|remove|complete|finish|done|tick|edit|update|change|move|reopen)\s+(?:(?:multiple|many|several|these|all|my|the)\s+)*tasks\b\s*[:\-]?\s*([\s\S]*)$/i;
+function isBulkTasks(t) { const m = String(t).match(BT_RX); if (!m || !m[2].trim()) return false; const v = BT_V[m[1].toLowerCase()]; return v !== 'edit' && splitList(m[2]).length >= 2; }
+async function batchTasksAI(text) {
+  const m = text.match(BT_RX); if (!m) return false;
+  const v = BT_V[m[1].toLowerCase()], body = m[2].trim(), today = addDays(0), sysOn = !cfg.sysoff, rule = splitList(body);
+  const pool = v === 'add' ? [] : DB.get('tasks').filter(t => v === 'reopen' ? t.done : v === 'complete' ? !t.done : true).slice(-60);
+  const sys = `You turn a request about SEVERAL tasks into JSON. Reply with ONE JSON object only: {"tasks":[{"title":"","date":"YYYY-MM-DD or empty","time":"HH:MM or empty","priority":"high|medium|low or empty"}]}. Today is ${today}. `
+    + (v === 'add' ? 'One entry per new task. Titles use the user\'s own words (no verbs like add or create). A date, time or priority said for the last task applies to the ones before it. Never invent tasks.'
+      : 'Action: ' + v + '. Each entry is an EXISTING task the user named: copy its title from the list. Never invent tasks.\nEXISTING TASKS: ' + (pool.map(t => '"' + String(t.title).slice(0, 40) + '"').join(' | ') || 'none'));
+  let out = ''; try { out = await gen(() => [{ role: 'system', content: redact(sys) }, { role: 'user', content: redact(text).slice(0, 700) + '\nJSON:' }], { tokens: 100 + 45 * Math.min(rule.length, 15), temp: .1, json: true, think: false }); } catch (e) { out = ''; }
+  if (userStopped) return true;
+  const j = (typeof parseJSONLoose === 'function' ? parseJSONLoose(out) : null) || {}, arr = (Array.isArray(j.tasks) ? j.tasks : Array.isArray(j) ? j : []).slice(0, 25);
+  const wd = s => String(s).toLowerCase().split(/[^a-z0-9\u0B80-\u0BFF]+/).filter(x => x.length >= 3), tl = text.toLowerCase(), said = s => { const w = wd(s); return !w.length || w.some(x => tl.includes(x.slice(0, 5))); };
+  const okD = d => /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d)), dateSaid = /\b(today|yesterday|tomorrow|tonight|\d{1,2}[\/.-]\d{1,2}|\d{4}-\d{2}-\d{2}|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun|week|month)\w*\b/i.test(text);
+  const tm = s => { s = String(s || '').trim(); let k = s.match(/^(\d{1,2}):(\d{2})$/); if (k && +k[1] < 24 && +k[2] < 60) return String(+k[1]).padStart(2, '0') + ':' + k[2]; k = s.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i); if (k) { let h = +k[1] % 12 + (/pm/i.test(k[3]) ? 12 : 0); return String(h).padStart(2, '0') + ':' + (k[2] || '00'); } return ''; };
+  const notes = [];
+  if (v !== 'add') {
+    const names = arr.map(t => String(t && t.title || '').replace(/[;|\n]/g, ' ').trim()).filter(Boolean);
+    if (!names.length) { if (sysOn) { bubble('⚠️ The AI gave no readable task list, so the system read your list instead.', 'ai', 'sys'); return batchTasks(text, false); } say('⚠️ The AI did not return a readable list. Try again or rephrase.', 'sys'); return true; }
+    bubble('🤖 The AI picked ' + names.length + ' task' + (names.length > 1 ? 's' : '') + ' to ' + v + ': ' + names.join(', ') + '.\n' + (sysOn ? '🛡 The system now matches each name to your saved tasks (unmatched names are skipped).' : '(AI only: no system check; names are matched to saved tasks by the tool)') + '\nNothing changes until you approve.', 'ai', 'ai');
+    return batchTasks(m[1].toLowerCase() + ' tasks: ' + names.join('; '), true);
+  }
+  let adds = arr.map(t => { const title = String(t && t.title || '').replace(/[;|\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120); if (!title) return null;
+    let date = String(t.date || '').trim(), pri = String(t.priority || '').toLowerCase();
+    if (!okD(date)) date = today; if (!/^(high|medium|low)$/.test(pri)) pri = 'medium';
+    return { title, date, time: tm(t.time), priority: pri, src: 'ai' }; }).filter(Boolean);
+  if (!adds.length) { if (sysOn) { bubble('⚠️ The AI gave no readable task list, so the system read your list instead.', 'ai', 'sys'); return batchTasks(text, false); } say('⚠️ The AI did not return a readable task list. Try again or rephrase.', 'sys'); return true; }
+  if (sysOn) {
+    adds = adds.filter(a => { if (said(a.title)) return true; notes.push('"' + a.title + '": not in your message → removed'); return false; });
+    adds.forEach(a => { if (!dateSaid && a.date !== today) { notes.push('"' + a.title + '": the AI wrote ' + a.date + ' but you gave no date → today'); a.date = today; } });
+    rule.forEach(it => { const t = String(it).replace(/\b(?:high|medium|low)\b(?:\s+priority)?|\b(?:urgent|important|asap)\b/ig, '').replace(/\s+/g, ' ').trim(); if (t && !adds.some(a => wd(a.title).some(x => t.toLowerCase().includes(x.slice(0, 5))))) { adds.push({ title: t.slice(0, 120), date: today, time: '', priority: explPri(it) || 'medium', src: 'sys' }); notes.push('"' + t + '": the AI left it out → added from your message'); } });
+  }
+  if (!adds.length) { if (sysOn) { bubble('⚠️ The AI gave no readable task list, so the system read your list instead.', 'ai', 'sys'); return batchTasks(text, false); } say('⚠️ The AI did not return a readable task list. Try again or rephrase.', 'sys'); return true; }
+  bubble('🤖 The AI read your list: ' + adds.length + ' task' + (adds.length > 1 ? 's' : '') + '.\n' + (sysOn ? (notes.length ? '🛡 System check:\n• ' + notes.join('\n• ') : '🛡 System check: every task and value matches your words.') : '(AI only: the system adds or removes nothing; it only keeps dates, times and priorities in a valid format)') + '\nNothing is saved until you approve.', 'ai', 'ai');
+  return batchTasks('add tasks: ' + adds.map(a => a.title).join('; '), true, { adds });
+}
+function batchTasks(text, forced, pre) {
   const VB = 'add|create|new|make|delete|remove|complete|finish|done|tick|edit|update|change|move|reopen';
   const rx = forced ? new RegExp('^(' + VB + ')\\b\\s*(?:tasks?\\b)?\\s*[:\\-]?\\s*([\\s\\S]*)$', 'i')
     : new RegExp('^(' + VB + ')\\s+(?:(?:multiple|many|several|these|all|my|the)\\s+)*tasks\\b\\s*[:\\-]?\\s*([\\s\\S]*)$', 'i');
@@ -17690,7 +17730,7 @@ function batchTasks(text, forced) {
     if (v === 'add') {
       const items = splitList(body); if (!items.length || (!forced && items.length < 2)) return false;
       const last = items[items.length - 1], g = mods(normT(last));
-      const adds = items.map((it, i) => { const o = mods(normT(it)), title = String(o.s || it).replace(/\b(?:high|medium|low)\b(?:\s+priority)?|\b(?:urgent|important|asap)\b/ig, '').replace(/\s+/g, ' ').trim(); if (!title) return null;
+      const adds = pre && pre.adds ? pre.adds : items.map((it, i) => { const o = mods(normT(it)), title = String(o.s || it).replace(/\b(?:high|medium|low)\b(?:\s+priority)?|\b(?:urgent|important|asap)\b/ig, '').replace(/\s+/g, ' ').trim(); if (!title) return null;
         const own = explDate(o, it), shared = i < items.length - 1 ? explDate(g, last) : '';
         return { title, date: own || shared || today, time: o.time || '', priority: explPri(it) || explPri(last) || 'medium' }; }).filter(Boolean);
       if (!adds.length) return false;
@@ -18632,7 +18672,7 @@ function c2Voice(t) { if (C2_YES.test(String(t || ''))) c2Grant('spoken yes'); }
 document.addEventListener('click', e => {                                              // only REAL taps count: scripts / the AI cannot fake isTrusted events
   if (!e.isTrusted || !e.target || !e.target.closest) return;
   const b = e.target.closest('.llai-btns button, .llai-plan button');
-  if (b) { if (!/^\s*(❌|🚫|⏭|✏️|⬜|⚡|🐢|✅ [^:]{1,24}: (ON|OFF)|No\b|Not now|Cancel|Skip|None|Edit\b|Modify|▶ Keep going)/i.test(b.textContent)) c2Grant('tap: ' + b.textContent.trim().slice(0, 30)); return; }
+  if (b) { if (!/^\s*(❌|🚫|⏭|✏️|⬜|⚡|🐢|🔧|✅ [^:]{1,24}: (ON|OFF)|No\b|Not now|Cancel|Skip|None|Edit\b|Modify|▶ Keep going)/i.test(b.textContent)) c2Grant('tap: ' + b.textContent.trim().slice(0, 30)); return; }
   if (e.target.closest('#llAiGo')) { const t = $('llAiTxt'); if (t && C2_YES.test(t.value)) c2Grant('typed yes'); }
 }, true);
 document.addEventListener('keydown', e => { if (e.isTrusted && e.key === 'Enter' && !e.shiftKey && e.target && e.target.id === 'llAiTxt' && C2_YES.test(e.target.value)) c2Grant('typed yes'); }, true);
