@@ -13442,7 +13442,8 @@ async function syncAudit(again) {
     const rows = []; let diff = 0;
     const idMap = v => { const m = new Map(); (Array.isArray(v) ? v : []).forEach(x => { if (x && x.id != null) m.set(String(x.id), st(x)); }); return m; };
     SYNC_ARR.concat(SYNC_OBJ, Object.keys(X.arrays), ['uiPrefs', 'lifeos_stickynotes']).forEach(k => {
-      const same = st(l[k]) === st(r[k]); if (!same) diff++;
+      const emp = v => v == null || (Array.isArray(v) ? !v.length : (typeof v === 'object' && !Object.keys(v).length));   // nothing / [] / {} all mean "empty"
+      const same = (emp(l[k]) && emp(r[k])) || st(l[k]) === st(r[k]); if (!same) diff++;
       let note = '';
       if (!same && Array.isArray(l[k]) && Array.isArray(r[k])) {                    // say exactly what is missing where
         const lm = idMap(l[k]), rm = idMap(r[k]); let onlyL = 0, onlyR = 0, chg = 0;
