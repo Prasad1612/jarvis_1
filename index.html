@@ -13095,12 +13095,13 @@ function netUI() {
   const b = document.getElementById('netBadge'), bar = document.getElementById('offlineBar');
   if (b) {
     b.className = 'net-pill ' + (up ? 'on' : 'off');
-    b.innerHTML = '<span class="nd"></span><span class="nt">' + (up ? (pend ? '🟢 Online · ⬆ uploading' : '🟢 Online') : ('📴 Offline mode' + (pend ? ' · saved on device' : ''))) + '</span>';
+    const wn = (pend && window.RS) ? RS.pending() : 0;
+    b.innerHTML = '<span class="nd"></span><span class="nt">' + (up ? (pend ? '🟢 Online · ⬆ uploading' + (wn ? ' ' + wn : '') : '🟢 Online') : ('📴 Offline mode' + (pend ? ' · ' + (wn || '') + ' saved on device' : ''))) + '</span>';
   }
   if (bar) {
     bar.style.display = up ? 'none' : 'block';
     bar.textContent = SYNC.on()
-      ? '📴 Offline mode: keep working. Changes are saved on this device and upload to your Google Sheet automatically when the internet is back.'
+      ? '📴 Offline mode: keep working. ' + (pend && window.RS ? RS.pending() + ' edit(s) waiting. ' : '') + 'Only the records you changed upload to your Google Sheet automatically when the internet is back, and changes from your other devices are merged in.'
       : '📴 Offline mode: changes are saved on this device only (Google Sheet sync is not linked).';
   }
 }
@@ -13770,7 +13771,7 @@ const RS = (() => {
 
   /* records from the Sheet vs this device. Returns true when this device now needs to upload something (it won a conflict). */
   async function mergeRemote(rows, S) {
-    let needsPush = false, pulled = 0;
+    let needsPush = false, pulled = 0, both = 0;
     const loc = localRecords(), items = [];
     for (const row of rows) {
       const key = row.c + '|' + row.id, L = loc.get(key), s = S.sig[key];
@@ -13781,6 +13782,7 @@ const RS = (() => {
       if (!localChanged) { items.push({ row, R }); continue; }
       if (!R) { if (L && L.u > (row.u || '')) { S.sig[key] = ['x', row.r]; needsPush = true; } else items.push({ row, R: null }); continue; }   // edited here, deleted there
       if (!L) { items.push({ row, R }); continue; }                                  // deleted here, edited there: the edit wins (nothing is lost)
+      both++;                                                                        // the same record was edited on both sides while apart
       if (row.c === 'habits' || row.c === '_o') {                                    // both changed: combine
         const newer = L.u > (row.u || '') ? L.rec : R, other = newer === R ? L.rec : R;
         const merged = row.c === 'habits' ? Object.assign({}, other, newer, { completions: Object.assign({}, other.completions, newer.completions) }) : Object.assign({}, L.rec, R);
@@ -13796,7 +13798,7 @@ const RS = (() => {
         if (it.dirty) { S.sig[key] = [it.Rh, it.row.r]; needsPush = true; return; }
         const L2 = loc2.get(key); S.sig[key] = [L2 ? L2.h : hashOf(it.R), it.row.r]; });
     }
-    return { needsPush, pulled };
+    return { needsPush, pulled, both };
   }
 
   async function rowsToData(rows) {
@@ -13871,7 +13873,7 @@ const RS = (() => {
         if (S.ep === '') S.ep = j.epoch;
         if (j.toobig && j.toobig.length) throw new Error('A record is too large for one Sheet row: ' + j.toobig[0].slice(0, 60));
         Object.keys(j.applied || {}).forEach(key => { const r = meta[key]; if (r) S.sig[key] = [r.h, j.applied[key]]; else delete S.sig[key]; res.pushed++; });
-        if (j.rows && j.rows.length) { const m = await mergeRemote(j.rows, S); res.pulled += m.pulled; needsPush = needsPush || m.needsPush; }
+        if (j.rows && j.rows.length) { const m = await mergeRemote(j.rows, S); res.pulled += m.pulled; res.both = (res.both || 0) + m.both; needsPush = needsPush || m.needsPush; }
         S.rev = j.rev; save(S);
         if (j.legacy && !migrated) {                                                        // brand-new Sheet layout but old data tab present: import it once
           const old = await legacyRead(), d = old && old.data;
@@ -13888,10 +13890,18 @@ const RS = (() => {
   }
   async function anyLocalChange(S) { const loc = localRecords(); for (const r of loc.values()) { const s = S.sig[r.key]; if (!s || s[0] !== r.h) return true; } return Object.keys(S.sig).some(k => !loc.has(k) && !NODEL.has(k.slice(0, k.indexOf('|')))); }
 
+  let _pc = { t: 0, n: 0 };
+  function pending(fresh) {                                  // how many records are saved on this device but not yet in the Sheet (cached for 1 s)
+    if (!fresh && Date.now() - _pc.t < 1000) return _pc.n;
+    let n = 0;
+    try { const S = load(), loc = localRecords(); loc.forEach(r => { const g = S.sig[r.key]; if (!g || g[0] !== r.h) n++; });
+      Object.keys(S.sig).forEach(k => { if (!loc.has(k) && !NODEL.has(k.slice(0, k.indexOf('|')))) n++; }); } catch (e) {}
+    _pc = { t: Date.now(), n: n }; return n;
+  }
   function pageOpen(name) {                                  // opening a page: pull what other devices changed (at most every 8 s, never while a sync runs)
     try { if (SYNC.on() && !SYNC.busy && !SYNC.hold() && !SYNC.wiping && netOnline() && Date.now() - lastPull > 8000) syncCheck(false, true); } catch (e) {}
   }
-  return { pageOpen, sync, load, save, adopt, rowsFull, rowsToData, fullRead, localRecords, h53 };
+  return { pending, pageOpen, sync, load, save, adopt, rowsFull, rowsToData, fullRead, localRecords, h53 };
 })();
 window.RS = RS;
 (() => { const _st = window.switchTab; if (typeof _st === 'function') window.switchTab = function (n) { const r = _st.apply(this, arguments); try { RS.pageOpen(n); } catch (e) {} return r; }; })();
@@ -13900,6 +13910,7 @@ window.RS = RS;
 async function syncRun(kind, manual, quiet) {
   if (SYNC.busy) return false;
   SYNC.busy = true; const e0 = SYNC.edits; let ok = false, res = null;
+  const waiting = (() => { try { return RS.pending(true); } catch (e) { return 0; } })(), wasOff = !!NET.off;
   try {
     if (!quiet || kind === 'push') syncStatus(kind === 'push' ? '⏳ Uploading…' : '⏳ Checking…');
     res = await RS.sync({});
@@ -13907,11 +13918,15 @@ async function syncRun(kind, manual, quiet) {
     const t = new Date().toLocaleTimeString(), n = res.pushed ? ' · ⬆ ' + res.pushed : '', m = res.pulled ? ' · ⬇ ' + res.pulled : '';
     syncStatus(res.pushed || res.pulled ? '✅ Synced ' + t + n + m : '✅ Up to date');
     if (manual && !res.pushed && !res.pulled) showToast('✅ Already up to date');
+    SYNC.fails = 0; NET.off = false;
+    if (wasOff && waiting > 0) showToast('⬆ ' + waiting + ' edit' + (waiting > 1 ? 's' : '') + ' made offline ' + (waiting > 1 ? 'are' : 'is') + ' now in your Google Sheet');
+    if (res.both) showToast('🔀 ' + res.both + ' item' + (res.both > 1 ? 's were' : ' was') + ' changed on two devices: kept the newer edit (habit ticks were combined)');
     ok = true;
   } catch (err) {
-    if (err.message === 'No internet connection') syncStatus('📴 Offline: saved on this device, will upload when online');
+    SYNC.fails = (SYNC.fails || 0) + 1; const back = [15, 30, 60, 120][Math.min(SYNC.fails - 1, 3)] * 1000;   // retry slower and slower, never hammering
+    if (err.message === 'No internet connection') { NET.off = true; syncStatus('📴 Offline: ' + waiting + ' edit' + (waiting === 1 ? '' : 's') + ' saved on this device, will upload when online'); clearTimeout(SYNC.retry); SYNC.retry = setTimeout(syncPush, back); }
     else if (/no data in request|old \(it uploads|Unknown action/i.test(err.message)) syncStatus('⚠️ Apps Script is old: paste Code.gs v8, then Deploy > New version');
-    else { syncStatus('⚠️ Sync failed: ' + err.message + ' — will retry'); clearTimeout(SYNC.retry); SYNC.retry = setTimeout(syncPush, 15000); }
+    else { syncStatus('⚠️ Sync failed: ' + err.message + ' — will retry'); clearTimeout(SYNC.retry); SYNC.retry = setTimeout(syncPush, back); }
   } finally {
     SYNC.busy = false;
     if (SYNC.edits !== e0) setTimeout(syncPush, 1000);
@@ -13974,8 +13989,8 @@ async function syncRestoreBackup() {
     else if (SYNC.on() && SYNC.dirty() && !SYNC.hold()) { clearTimeout(SYNC.timer); syncPush(); }   // leaving the app → upload now
   });
   netUI();
-  window.addEventListener('online', () => { NET.fail = false; netUI(); showToast('🟢 Back online, syncing…'); setTimeout(() => syncCheck(true), 1500); });
-  window.addEventListener('offline', () => { netUI(); showToast('📴 Offline mode: changes are saved on this device'); syncStatus('📴 Offline'); });
+  window.addEventListener('online', () => { NET.fail = false; netUI(); showToast('🟢 Back online, syncing…'); SYNC.fails = 0; setTimeout(() => syncCheck(false), 1500); });   // not 'manual': a paused (hold) device stays paused
+  window.addEventListener('offline', () => { NET.off = true; netUI(); showToast('📴 Offline mode: changes are saved on this device'); syncStatus('📴 Offline'); });
   window.addEventListener('pageshow', e => { if (e.persisted) syncCheck(); });
   window.addEventListener('pagehide', () => { if (SYNC.on() && SYNC.dirty() && !SYNC.hold()) syncPush(); });
   // No background timer: the Sheet is contacted only when you change something (upload), switch page, or come back to the app (check for the other device's changes).
