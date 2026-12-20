@@ -1145,6 +1145,17 @@
     min-height: 140px;
   }
   .sticky-note-body::placeholder { color: rgba(0,0,0,0.3); }
+  /* note scrollbar: a slim "ink" bar that sits on any paper colour, in dark and light mode (the page scrollbar colours clashed with the note) */
+  .sticky-note-body { scrollbar-width: thin; scrollbar-color: rgba(0,0,0,0.3) transparent; overscroll-behavior: contain; }
+  @supports selector(::-webkit-scrollbar) {
+    .sticky-note-body { scrollbar-width: auto; scrollbar-color: auto; }
+    .sticky-note-body::-webkit-scrollbar { width: 10px; height: 10px; }
+    .sticky-note-body::-webkit-scrollbar-track { background: transparent; margin: 6px 0; }
+    .sticky-note-body::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.28); border-radius: 999px; border: 3px solid transparent; background-clip: padding-box; min-height: 34px; }
+    .sticky-note-body::-webkit-scrollbar-thumb:hover { background: rgba(0,0,0,0.5); background-clip: padding-box; }
+    .sticky-note-body::-webkit-scrollbar-thumb:active { background: rgba(0,0,0,0.62); background-clip: padding-box; }
+    .sticky-note-body::-webkit-scrollbar-corner { background: transparent; }
+  }
   .sticky-note-footer {
     padding: 4px 10px 6px;
     font-size: 10px;
