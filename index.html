@@ -13496,7 +13496,7 @@ async function syncCheck0(manual, quiet) {
     }
     if (!j.data) return syncPush(j);                      // sheet empty → upload local
     if (j.data._wiped) {                                  // sheet was wiped elsewhere
-      if (syncLocalCount() > 0) {                         // keep this device's data and re-upload it (no question asked)
+      if (syncLocalCount() > 0 && syncKeepAfterWipe()) { // keep this device's data and re-upload it (asks first)
         localStorage.setItem('losync_last', j.updatedAt); localStorage.setItem('losync_dirty', '1');
         return syncPush();
       }
@@ -13683,6 +13683,31 @@ async function syncRestoreBackup() {
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW registration failed', e)); });
 }
+
+// ── Extras: update bar, home-screen shortcuts (?go=diary), error log, weekly backup reminder ──
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', e => {
+    if (!(e.data && e.data.type === 'sw-updated') || window.__swBar) return; window.__swBar = 1;
+    const b = document.createElement('div'); b.textContent = '🔄 New version installed. Tap to reload';
+    b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:99998;background:#1f6feb;color:#fff;padding:10px 16px;border-radius:24px;font:600 13px system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.4);cursor:pointer';
+    b.onclick = () => location.reload(); document.body.appendChild(b);
+  });
+}
+(function () {
+  try { const g = new URLSearchParams(location.search).get('go'); if (g) { let n = 0; const iv = setInterval(() => { if (typeof switchTab === 'function' && document.documentElement.classList.contains('lsx-ready')) { clearInterval(iv); try { switchTab(g); } catch (e) {} } else if (++n > 60) clearInterval(iv); }, 250); } } catch (e) {}
+  window.__llErr = []; const rec = m => { try { __llErr.push(new Date().toISOString() + ' ' + m); if (__llErr.length > 50) __llErr.shift(); } catch (e) {} };
+  addEventListener('error', e => rec((e.message || 'error') + ' @' + String(e.filename || '').split('/').pop() + ':' + e.lineno));
+  addEventListener('unhandledrejection', e => rec('promise: ' + (e.reason && e.reason.message || e.reason)));
+  window.llDiag = () => __llErr.join('\n');          // type llDiag() in the console to see the last 50 hidden errors
+  setTimeout(() => {
+    try {
+      if (!localStorage.getItem('lo_first_seen')) localStorage.setItem('lo_first_seen', String(Date.now()));
+      if (typeof runBackupExport === 'function' && !runBackupExport.__w) { const o = runBackupExport; window.runBackupExport = function () { const r = o.apply(this, arguments); try { localStorage.setItem('lo_last_export', String(Date.now())); } catch (e) {} return r; }; window.runBackupExport.__w = 1; }
+      const base = Math.max(+localStorage.getItem('lo_last_export') || 0, +localStorage.getItem('lo_first_seen') || 0), days = Math.floor((Date.now() - base) / 864e5), nag = +localStorage.getItem('lo_bk_nag') || 0;
+      if (days >= 7 && Date.now() - nag > 864e5 && typeof syncLocalCount === 'function' && syncLocalCount() > 10 && typeof showToast === 'function') { localStorage.setItem('lo_bk_nag', String(Date.now())); showToast('💾 No JSON backup for ' + days + ' days. Settings → Backup'); }
+    } catch (e) {}
+  }, 6000);
+})();
 </script>
 <script type="text/x-deferred">
 /* ===== Life Ledger AI Assistant (Jarvis) =====
@@ -20332,7 +20357,7 @@ const iv=setInterval(()=>{if(document.getElementById('anSubnav')){clearInterval(
   if(typeof SYNC==='undefined'||typeof DB==='undefined'||typeof SYNC_ARR==='undefined')return;
   const TK='losync_tomb',now=()=>new Date().toISOString();
   const tombGet=()=>{try{return JSON.parse(localStorage.getItem(TK)||'[]');}catch(e){return[];}};
-  const tombPut=a=>{try{localStorage.setItem(TK,JSON.stringify(a.slice(-600)));}catch(e){}};
+  const tombPut=a=>{const lim=Date.now()-180*864e5;a=(Array.isArray(a)?a:[]).filter(t=>t&&t.k&&t.id&&(Date.parse(t.ts)||0)>lim).slice(-3000);try{localStorage.setItem(TK,JSON.stringify(a));}catch(e){}return a;};
   const strip=x=>{const r=Object.assign({},x);delete r.updatedAt;delete r._m;return JSON.stringify(r);};
   const stampOf=x=>(x&&(x.updatedAt||(x._m&&x._m.u)||x.createdAt))||'';
   /* 1) every real edit gets an updatedAt stamp; every delete is remembered (so another device cannot bring it back) */
@@ -20350,14 +20375,41 @@ const iv=setInterval(()=>{if(document.getElementById('anSubnav')){clearInterval(
     return _set.apply(this,arguments);
   };
   /* 2) merge: after the normal union, drop items that were deleted on either device (unless edited again later) */
+  const mergeTombs=(a,b)=>{const m=new Map();[].concat(Array.isArray(a)?a:[],Array.isArray(b)?b:[]).forEach(t=>{if(!t||!t.k||!t.id)return;const key=t.k+'|'+t.id,o=m.get(key);if(!o||String(t.ts)>String(o.ts))m.set(key,{k:t.k,id:t.id,ts:t.ts});});return [...m.values()];};
+  const _collect=syncCollect;
+  window.syncCollect=function(){const d=_collect.apply(this,arguments);try{d._tomb=tombGet();}catch(e){}return d;};
+  const _apply=syncApply;
+  window.syncApply=function(d){const r=_apply.apply(this,arguments);try{if(d&&Array.isArray(d._tomb))tombPut(mergeTombs(tombGet(),d._tomb));}catch(e){}return r;};
   const _merge=syncMerge;
   window.syncMerge=function(remote){
     const out=_merge(remote);
-    try{ const tb=tombGet().map(t=>({k:t.k,id:t.id,ts:t.ts}));
+    try{ const all=tombPut(mergeTombs(tombGet(),remote&&remote._tomb)); out._tomb=all;
+      const tb=all.map(t=>({k:t.k,id:t.id,ts:t.ts}));
       (out.actlog||[]).forEach(e=>{if(e&&e.action==='deleted'&&e.key&&e.refId)tb.push({k:e.key,id:e.refId,ts:e.ts});});
       tb.forEach(t=>{const a=out[t.k];if(!Array.isArray(a))return;const i=a.findIndex(x=>x&&x.id===t.id);if(i>=0&&stampOf(a[i])<=t.ts)a.splice(i,1);});
     }catch(e){}
     return out;
+  };
+  /* reads go through POST (token no longer travels in the URL); falls back to GET for an old Code.gs; warns once about readable old backups */
+  const _call=syncCall;
+  window.syncCall=async function(method,payload){
+    if(method==='GET'){
+      let j;
+      try{ j=await _call('POST',{action:(payload&&payload.action)||'read',since:(payload&&payload.since)||0}); }
+      catch(e){ if(/no data in request/i.test(String(e&&e.message)))return _call.apply(this,arguments); throw e; }
+      return j;
+    }
+    const j=await _call.apply(this,arguments);
+    try{ if(j&&j.plainBackups>0){ const k='lo_pb_warned'; if(localStorage.getItem(k)!==String(j.plainBackups)){ localStorage.setItem(k,String(j.plainBackups));
+      setTimeout(()=>alert('🔐 Encryption is ON, but your Google Sheet still has '+j.plainBackups+' older backup tab(s) holding READABLE data.\n\nIn the Sheet: menu 🔐 LifeOS → "Delete readable backups".\nAlso check File → Version history for old readable copies.'),600); } } }catch(e){}
+    return j;
+  };
+  /* the Sheet was wiped on another device: ask before keeping or wiping this one (default = keep, never wipes by accident) */
+  window.syncKeepAfterWipe=function(){
+    try{ if(document.visibilityState!=='visible'||!document.hasFocus())return true;
+      if(confirm('☁️ The Google Sheet was wiped from another device.\n\nOK = keep this device\'s data and upload it again (safe)\nCancel = wipe THIS device too'))return true;
+      return !confirm('⚠️ Really delete ALL data on this device as well?\n\nOK = delete everything here\nCancel = keep my data (safe)');
+    }catch(e){return true;}
   };
   /* 3) upload starts only after you finish the task / tick / form (typing or an open popup keeps waiting, max 90 s) */
   function idlePush(){ if(syncUserBusy()&&Date.now()-SYNC.t0<90000){SYNC.timer=setTimeout(idlePush,2500);return;} SYNC.t0=0; syncPush(); }
