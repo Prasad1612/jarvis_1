@@ -4526,6 +4526,7 @@ body.ll-kb #llAi .llai-in{padding:6px 10px 8px}
       <button class="btn btn-primary" onclick="syncConnect()">🔗 Save &amp; Connect</button>
       <button class="btn btn-ghost" onclick="syncCheck(true)">🔄 Sync Now</button>
       <button class="btn btn-ghost" onclick="syncAudit()">🔍 Verify data</button>
+      <button class="btn btn-ghost" onclick="syncShowLog()" title="What each sync sent and received">📊 Sync log</button>
       <button class="btn btn-ghost" onclick="syncCopyLink()" title="Open this link once on another device to connect it automatically">📲 Copy setup link</button>
       <button class="btn btn-ghost" onclick="syncDisconnect()">Disconnect</button>
       <span id="syncStatus" style="font-size:12px;color:var(--text2);"></span>
@@ -13285,7 +13286,7 @@ async function syncCall(method, payload) {
   let j; try { j = JSON.parse(txt); } catch (e) {
     throw new Error('Script did not return JSON. Check Web App URL & deploy as "Anyone" access (New version).');
   }
-  if (!j.ok) throw new Error(j.error || 'unknown script error');
+  if (!j.ok) { const e = new Error(j.error || 'unknown script error'); e.v = j.v; throw e; }
   if (j.data && j.data._enc) j.data = await ENC.dec(j.data);       // encrypted Sheet: decrypt here (needs your passphrase)
   return j;
 }
@@ -13387,6 +13388,22 @@ function syncAuditShow(rows, diff, loose) {
   const esc = ev => { if (ev.key === 'Escape') close(); };
   box.addEventListener('click', ev => { const a = ev.target.closest('[data-a],.x'); if (ev.target === box || (a && (a.classList.contains('x') || a.dataset.a === 'close'))) close(); else if (a && a.dataset.a === 'sync') { close(); syncCheck(true); } });
   document.addEventListener('keydown', esc); document.body.appendChild(box);
+}
+function syncShowLog() {
+  const E = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  let h = []; try { h = JSON.parse(localStorage.getItem('losync_hist') || '[]'); } catch (e) {}
+  const kb = n => n < 1024 ? n + ' B' : (n / 1024).toFixed(1) + ' KB';
+  const old = document.getElementById('auditBox'); if (old) old.remove();
+  const tot = h.reduce((a, r) => (a.s += r.sent, a.g += r.got, a.u += r.up, a.d += r.down, a), { s: 0, g: 0, u: 0, d: 0 });
+  const rows = h.map(r => '<tr><td class="nm">' + E(new Date(r.t).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' })) + '</td><td class="n">' + r.sent + '</td><td class="n">' + r.got + '</td><td class="n">' + kb(r.up) + '</td><td class="n">' + kb(r.down) + '</td></tr>').join('');
+  const box = document.createElement('div'); box.id = 'auditBox';
+  box.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:14px';
+  box.innerHTML = '<style>#auditBox .ab{background:var(--bg2,#10131a);color:var(--text,#e2e8f0);border:1px solid var(--border,#252d3d);border-radius:14px;width:min(560px,100%);max-height:90vh;display:flex;flex-direction:column}#auditBox .hd{display:flex;align-items:center;padding:14px 16px;border-bottom:1px solid var(--border,#252d3d);font-weight:700}#auditBox .hd span{flex:1}#auditBox .x{background:none;border:0;color:var(--text2,#8a96aa);font-size:22px;cursor:pointer}#auditBox .sm{margin:12px 16px 4px;padding:10px 12px;border-radius:10px;font-size:13px;background:rgba(34,197,94,.12);color:#4ade80}#auditBox .bd{overflow:auto;padding:4px 16px 12px}#auditBox table{color:inherit;width:100%;border-collapse:collapse;font-size:12.5px}#auditBox th{text-align:right;color:var(--text2,#8a96aa);font-size:10.5px;text-transform:uppercase;padding:8px 6px;position:sticky;top:0;background:var(--bg2,#10131a)}#auditBox th:first-child{text-align:left}#auditBox td{padding:5px 6px;border-top:1px solid var(--border,#252d3d);color:var(--text,#e2e8f0)}#auditBox td.n{text-align:right;font-variant-numeric:tabular-nums}</style>' +
+    '<div class="ab"><div class="hd"><span>📊 What each sync sent and received</span><button class="x" aria-label="Close">✕</button></div>' +
+    '<div class="sm">Only changed records travel. Last ' + h.length + ' syncs: ⬆ ' + tot.s + ' records (' + kb(tot.u) + ') sent · ⬇ ' + tot.g + ' records (' + kb(tot.d) + ') received.</div>' +
+    '<div class="bd">' + (h.length ? '<table><thead><tr><th>When</th><th>⬆ Sent</th><th>⬇ Got</th><th>Up</th><th>Down</th></tr></thead><tbody>' + rows + '</tbody></table>' : '<p style="color:var(--text2);padding:14px 0">No syncs recorded yet.</p>') + '</div></div>';
+  box.addEventListener('click', ev => { if (ev.target === box || ev.target.closest('.x')) box.remove(); });
+  document.body.appendChild(box);
 }
 async function syncAudit() {
   if (!SYNC.on()) { alert('Connect Google Sheet sync first (Settings).'); return; }
@@ -13830,7 +13847,7 @@ const RS = (() => {
 
   async function sync(opts) {
     opts = opts || {};
-    const S = load(), res = { pushed: 0, pulled: 0, wiped: false, replaced: false }; lastPull = Date.now();
+    const S = load(), res = { pushed: 0, pulled: 0, wiped: false, replaced: false, up: 0, down: 0, calls: 0 }; lastPull = Date.now();
     let force = (localStorage.getItem(ENCS) || '') !== (ENC.on() ? '1' : '0') && Object.keys(S.sig).length > 0;   // encryption switched: send everything again in the new form
     let migrated = false;
     for (let round = 0; round < 6; round++) {
@@ -13858,7 +13875,8 @@ const RS = (() => {
       for (const batch of batches) {
         if (totalN > BULK && batch.length) syncStatus('⏳ Uploading ' + sentN + ' / ' + totalN + ' records…');
         const j = await syncCall('POST', { action: 'rows', since: S.rev, epoch: S.ep, changes: batch }); sentN += batch.length;
-        if ((j.v || 0) < 8) throw new Error('Apps Script is an old version. Paste the new Code.gs (v8) and Deploy > Manage deployments > Edit > New version.');
+        res.calls++; res.up += batch.reduce((n, c) => n + (c.p ? c.p.length : 0) + 60, 80); res.down += j.rows ? j.rows.reduce((n, r) => n + (r.p ? r.p.length : 0) + 60, 80) : 80;
+        if ((j.v || 0) < 8) throw Object.assign(new Error('Unknown action: script is old'), { v: j.v });
         firstResp = firstResp || j;
         if (j.epochChanged) {
           S.ep = j.epoch; S.rev = j.rev;
@@ -13919,13 +13937,17 @@ async function syncRun(kind, manual, quiet) {
     syncStatus(res.pushed || res.pulled ? '✅ Synced ' + t + n + m : '✅ Up to date');
     if (manual && !res.pushed && !res.pulled) showToast('✅ Already up to date');
     SYNC.fails = 0; NET.off = false;
+    try { const h = JSON.parse(localStorage.getItem('losync_hist') || '[]'); h.unshift({ t: Date.now(), kind: kind, sent: res.pushed, got: res.pulled, up: res.up || 0, down: res.down || 0, calls: res.calls || 0, both: res.both || 0 }); localStorage.setItem('losync_hist', JSON.stringify(h.slice(0, 40))); } catch (e) {}
     if (wasOff && waiting > 0) showToast('⬆ ' + waiting + ' edit' + (waiting > 1 ? 's' : '') + ' made offline ' + (waiting > 1 ? 'are' : 'is') + ' now in your Google Sheet');
     if (res.both) showToast('🔀 ' + res.both + ' item' + (res.both > 1 ? 's were' : ' was') + ' changed on two devices: kept the newer edit (habit ticks were combined)');
     ok = true;
   } catch (err) {
     SYNC.fails = (SYNC.fails || 0) + 1; const back = [15, 30, 60, 120][Math.min(SYNC.fails - 1, 3)] * 1000;   // retry slower and slower, never hammering
     if (err.message === 'No internet connection') { NET.off = true; syncStatus('📴 Offline: ' + waiting + ' edit' + (waiting === 1 ? '' : 's') + ' saved on this device, will upload when online'); clearTimeout(SYNC.retry); SYNC.retry = setTimeout(syncPush, back); }
-    else if (/no data in request|old \(it uploads|Unknown action/i.test(err.message)) syncStatus('⚠️ Apps Script is old: paste Code.gs v8, then Deploy > New version');
+    else if (/no data in request|old \(it uploads|Unknown action/i.test(err.message)) {
+      const tail = (SYNC.url() || '').replace(/\/exec.*$/, '').slice(-8);
+      syncStatus('⚠️ The script at this Web App URL (…' + tail + ') is ' + (err.v ? 'version ' + err.v : 'an old version') + ', this app needs v8. Use the same URL as your updated device: on that device Settings → Copy setup link, open it here. Or Deploy > Manage deployments > Edit > New version.');
+    }
     else { syncStatus('⚠️ Sync failed: ' + err.message + ' — will retry'); clearTimeout(SYNC.retry); SYNC.retry = setTimeout(syncPush, back); }
   } finally {
     SYNC.busy = false;
