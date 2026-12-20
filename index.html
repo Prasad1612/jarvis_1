@@ -13443,7 +13443,8 @@ async function syncAudit(again) {
     const idMap = v => { const m = new Map(); (Array.isArray(v) ? v : []).forEach(x => { if (x && x.id != null) m.set(String(x.id), st(x)); }); return m; };
     SYNC_ARR.concat(SYNC_OBJ, Object.keys(X.arrays), ['uiPrefs', 'lifeos_stickynotes']).forEach(k => {
       const emp = v => v == null || (Array.isArray(v) ? !v.length : (typeof v === 'object' && !Object.keys(v).length));   // nothing / [] / {} all mean "empty"
-      const same = (emp(l[k]) && emp(r[k])) || st(l[k]) === st(r[k]); if (!same) diff++;
+      const logOk = k === 'actlog' && Array.isArray(l[k]) && Array.isArray(r[k]) && (() => { const lm = idMap(l[k]), rm = idMap(r[k]); for (const [id, v] of lm) if (rm.get(id) !== v) return false; return true; })();   // the device keeps only the newest 150 log entries, the Sheet keeps older ones too: fine as long as every entry here is in the Sheet
+      const same = (emp(l[k]) && emp(r[k])) || logOk || st(l[k]) === st(r[k]); if (!same) diff++;
       let note = '';
       if (!same && Array.isArray(l[k]) && Array.isArray(r[k])) {                    // say exactly what is missing where
         const lm = idMap(l[k]), rm = idMap(r[k]); let onlyL = 0, onlyR = 0, chg = 0;
