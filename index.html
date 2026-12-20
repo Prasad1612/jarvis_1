@@ -1151,7 +1151,22 @@
     color: rgba(0,0,0,0.4);
     text-align: left;
     padding-right: 30px;   /* keep clear of the resize corner */
+    display: flex; align-items: center; gap: 8px;
   }
+  .sticky-stars { display:inline-flex; gap:0; flex-shrink:0; }
+  .sticky-star { background: none; border: 0; cursor: pointer; padding: 0 1px; font-size: 15px; line-height: 1; color: rgba(0,0,0,0.3); transition: transform .12s, color .12s; }
+  .sticky-star:hover { transform: scale(1.25); }
+  .sticky-star.on { color: #e6a700; text-shadow: 0 0 5px rgba(230,167,0,.45); }
+  #page-stickynotes>.section-header { flex-wrap:wrap; gap:10px 14px; }
+  #page-stickynotes>.section-header>.sn-filter { flex:1 1 auto; min-width:0; justify-content:center; }
+  #page-stickynotes>.section-header>.sn-filter select { margin-left:0; }
+  .sn-filter { display:flex; flex-wrap:nowrap; align-items:center; gap:6px; margin:0; overflow-x:auto; scrollbar-width:none; }
+  .sn-filter::-webkit-scrollbar { display:none; }
+  .sn-filter .sn-chip, .sn-filter select { flex:0 0 auto; white-space:nowrap; }
+  .sn-filter .log-chip, .sn-filter .sn-chip { border:1px solid var(--border); background:var(--bg3); color:var(--text2); border-radius:999px; padding:5px 10px; font-size:12px; cursor:pointer; }
+  .sn-filter .sn-chip.active { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .sn-filter select { background:var(--bg3); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:6px 8px; font-size:12px; margin-left:auto; }
+  .sn-none { width:100%; text-align:center; color:var(--text2); padding:40px 10px; }
   .sticky-note-reset {
     background: none; border: none; color: rgba(0,0,0,0.45);
     font-size: 14px; cursor: pointer; line-height: 1; padding: 0;
@@ -2319,6 +2334,9 @@ html.modal-lock,html.modal-lock body{overflow:hidden!important;overscroll-behavi
   #page-stickynotes>.section-header .section-title{white-space:nowrap}
   #page-stickynotes .sn-set{display:none;grid-column:1/-1;order:9;gap:6px;flex-wrap:nowrap;align-items:center;padding:8px;border:1px solid var(--border);border-radius:var(--radius,10px);background:var(--bg2)}
   #page-stickynotes.sn-open .sn-set{display:flex}
+  #page-stickynotes>.section-header>.sn-filter{display:none!important;grid-column:1/-1;order:10;justify-content:flex-start;padding:8px;border:1px solid var(--border);border-radius:var(--radius,10px);background:var(--bg2);flex:none}
+  #page-stickynotes.sn-open>.section-header>.sn-filter{display:flex!important}
+  #page-stickynotes>.section-header>.sn-filter select{margin-left:auto}
   #page-stickynotes .sn-set .sn-curve{flex:1 1 0;min-width:0;width:auto!important;padding:0 12px 0 10px;gap:8px;height:30px;min-height:0;font-size:11.5px}
   #page-stickynotes .sn-set .sn-curve input[type=range]{width:100%;min-width:24px;flex:1 1 auto;height:12px}
   #page-stickynotes .sn-set .sn-curve b{flex:0 0 auto;min-width:36px;font-size:10.5px;text-align:right;padding-right:2px}
@@ -4232,6 +4250,18 @@ body.ll-kb #llAi .llai-in{padding:6px 10px 8px}
     <div>
       <div class="section-title">📝 Notes</div>
       <div class="section-subtitle">Your sticky notes board</div>
+    </div>
+    <div class="sn-filter" id="snFilter">
+      <button class="sn-chip" data-f="all" onclick="setStickyFilter('all')">All <span id="snC-all"></span></button>
+      <button class="sn-chip" data-f="5" onclick="setStickyFilter('5')">5★ <span id="snC-5"></span></button>
+      <button class="sn-chip" data-f="4" onclick="setStickyFilter('4')">4★ <span id="snC-4"></span></button>
+      <button class="sn-chip" data-f="3" onclick="setStickyFilter('3')">3★ <span id="snC-3"></span></button>
+      <button class="sn-chip" data-f="2" onclick="setStickyFilter('2')">2★ <span id="snC-2"></span></button>
+      <button class="sn-chip" data-f="1" onclick="setStickyFilter('1')">1★ <span id="snC-1"></span></button>
+      <button class="sn-chip" data-f="0" onclick="setStickyFilter('0')">☆ Unrated <span id="snC-0"></span></button>
+      <select id="snSort" onchange="setStickySort(this.value)" title="Sort notes" aria-label="Sort notes">
+        <option value="new">Newest first</option><option value="old">Oldest first</option><option value="high">Highest rated first</option><option value="low">Lowest rated first</option>
+      </select>
     </div>
     <div class="sn-tools" style="display:flex;gap:8px;flex-wrap:wrap;">
       <div class="sn-set">
@@ -10490,10 +10520,30 @@ function resetStickySize(id) {
   document.querySelectorAll('#stickyBoard .sticky-note').forEach(el => { if (!id || el.dataset.id === id) { el.style.width = ''; el.style.height = ''; el.classList.remove('sized'); } });
   if (typeof toast === 'function') toast(n ? '↺ Size reset' : 'Already default size');
 }
+function _snPref(k, d) { try { return localStorage.getItem(k) || d; } catch (e) { return d; } }
+function setStickyFilter(f) { try { localStorage.setItem('lo_sn_filter', f); } catch (e) {} renderStickyNotes(); }
+function setStickySort(v) { try { localStorage.setItem('lo_sn_sort', v); } catch (e) {} renderStickyNotes(); }
+function stickyRating(n) { return Math.max(0, Math.min(5, Number(n.rating) || (n.star ? 1 : 0))); }   // old single-star notes count as 1 star
+function setStickyRating(id, v) {
+  const ns = getStickyNotes(), n = ns.find(x => x.id === id); if (!n) return;
+  n.rating = (stickyRating(n) === v) ? 0 : v;        // tapping your current rating clears it
+  delete n.star; saveStickyNotes(ns); renderStickyNotes();
+}
 function renderStickyNotes() {
   const board = document.getElementById('stickyBoard');
   if (!board) return;
-  const notes = getStickyNotes();
+  const all = getStickyNotes();
+  const fl = _snPref('lo_sn_filter', 'all'), so = _snPref('lo_sn_sort', 'new');
+  const cnt = { all: all.length, 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }; all.forEach(n => cnt[stickyRating(n)]++);
+  document.querySelectorAll('#snFilter .sn-chip').forEach(b => b.classList.toggle('active', b.dataset.f === fl));
+  Object.keys(cnt).forEach(k => { const e = document.getElementById('snC-' + k); if (e) e.textContent = cnt[k]; });
+  const sel = document.getElementById('snSort'); if (sel) sel.value = so;
+  const bar = document.getElementById('snFilter'); if (bar) bar.style.display = all.length ? '' : 'none';
+  let notes = all.filter(n => fl === 'all' ? true : stickyRating(n) === Number(fl));
+  if (so === 'old') notes = notes.slice().reverse();
+  else if (so === 'high') notes = notes.slice().sort((a, b) => stickyRating(b) - stickyRating(a));   // stable: newest first inside each rating
+  else if (so === 'low') notes = notes.slice().sort((a, b) => stickyRating(a) - stickyRating(b));
+  if (all.length && !notes.length) { board.innerHTML = '<div class="sn-none">' + (fl === '0' ? 'Every note has a rating.' : 'No ' + fl + '★ notes yet. Tap the stars at the bottom of a note to rate it.') + '</div>'; return; }
   if (!notes.length) {
     board.innerHTML = `<div class="sticky-add-empty" onclick="addStickyNote()">
       <div style="font-size:32px;">📝</div>
@@ -10524,7 +10574,7 @@ function renderStickyNotes() {
       <div class="sticky-color-bar">
         ${STICKY_COLORS.map(c => `<div class="sticky-color-dot ${c.bg===n.color?'active':''}" style="background:${c.bg};" onclick="changeStickyColor('${n.id}','${c.bg}')" title="${c.name}"></div>`).join('')}
       </div>
-      <div class="sticky-note-footer">${n.created || ''}</div>
+      <div class="sticky-note-footer"><span>${n.created || ''}</span><span class="sticky-stars" role="radiogroup" aria-label="Rating">${[1,2,3,4,5].map(i => `<button class="sticky-star ${stickyRating(n) >= i ? 'on' : ''}" onclick="setStickyRating('${n.id}',${i})" title="${i} star${i > 1 ? 's' : ''}${stickyRating(n) === i ? ' (tap to clear)' : ''}" aria-label="${i} star">${stickyRating(n) >= i ? '★' : '☆'}</button>`).join('')}</span></div>
     </div>`;
   }).join('');
 }
@@ -12058,7 +12108,7 @@ safe('sort', () => {
   const swDone = ids => { reorderStore('strengths', ids); try { renderStrengths(); } catch (e) { console.error(e); } };
   ['sw-strengths-list', 'sw-weaknesses-list', 'sw-all-list'].forEach(id => sortable($(id), { item: '.sw-item', done: swDone }));
   sortable($('reminderList'), { item: '[data-id]', done: ids => reorderStore('reminders', ids) });
-  sortable($('stickyBoard'), { item: '.sticky-note', delay: 500, deny: t => !!t.closest('textarea'), done: ids => { const notes = getStickyNotes(), map = {}; notes.forEach(n => map[n.id] = n); if (ids.length !== notes.length) return; saveStickyNotes(ids.map(i => map[i]).filter(Boolean)); toast('✅ Order saved'); } });
+  sortable($('stickyBoard'), { item: '.sticky-note', delay: 500, deny: t => !!t.closest('textarea'), done: ids => { const notes = getStickyNotes(), map = {}; notes.forEach(n => map[n.id] = n); if (ids.length !== notes.length || _snPref('lo_sn_filter', 'all') !== 'all' || _snPref('lo_sn_sort', 'new') !== 'new') { toast('Drag to reorder works with All + Newest first'); renderStickyNotes(); return; } saveStickyNotes(ids.map(i => map[i]).filter(Boolean)); toast('✅ Order saved'); } });
 });
 
 /* ---------- 5b. MARKET SUB-TABS: created / last modified / edit count details (ℹ️) ---------- */
