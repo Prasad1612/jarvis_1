@@ -13402,6 +13402,7 @@ function syncAuditShow(rows, diff, loose) {
 function syncShowLog() {
   const E = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   let h = []; try { h = JSON.parse(localStorage.getItem('losync_hist') || '[]'); } catch (e) {}
+  h = h.filter(r => r && (r.sent || r.got));   // only syncs that really sent or received records (empty checks are ignored)
   const kb = n => n < 1024 ? n + ' B' : (n / 1024).toFixed(1) + ' KB';
   const old = document.getElementById('auditBox'); if (old) old.remove();
   const tot = h.reduce((a, r) => (a.s += r.sent, a.g += r.got, a.u += r.up, a.d += r.down, a), { s: 0, g: 0, u: 0, d: 0 });
@@ -13964,7 +13965,7 @@ async function syncRun(kind, manual, quiet) {
     if (manual && !res.pushed && !res.pulled) showToast('✅ Already up to date');
     SYNC.fails = 0; NET.off = false; SYNC.lastErr = '';
     if (res.mirror && res.mirror.size && !ENC.on()) setTimeout(async () => { for (const c of [...res.mirror]) { try { await syncCall('POST', { action: 'mirror', colls: [c] }); } catch (e) { break; } } }, 500);   // readable View_ tabs, one request per list, after the upload
-    try { const h = JSON.parse(localStorage.getItem('losync_hist') || '[]'); h.unshift({ t: Date.now(), kind: kind, sent: res.pushed, got: res.pulled, up: res.up || 0, down: res.down || 0, calls: res.calls || 0, both: res.both || 0 }); localStorage.setItem('losync_hist', JSON.stringify(h.slice(0, 40))); } catch (e) {}
+    try { const h = JSON.parse(localStorage.getItem('losync_hist') || '[]').filter(x => x && (x.sent || x.got)); if (res.pushed || res.pulled) h.unshift({ t: Date.now(), kind: kind, sent: res.pushed, got: res.pulled, up: res.up || 0, down: res.down || 0, calls: res.calls || 0, both: res.both || 0 }); localStorage.setItem('losync_hist', JSON.stringify(h.slice(0, 40))); } catch (e) {}
     if (wasOff && waiting > 0) showToast('⬆ ' + waiting + ' edit' + (waiting > 1 ? 's' : '') + ' made offline ' + (waiting > 1 ? 'are' : 'is') + ' now in your Google Sheet');
     if (res.both) showToast('🔀 ' + res.both + ' item' + (res.both > 1 ? 's were' : ' was') + ' changed on two devices: kept the newer edit (habit ticks were combined)');
     ok = true;
