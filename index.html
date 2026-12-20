@@ -13424,7 +13424,12 @@ async function syncAudit(again) {
       syncStatus('✅ Ready');
       if (!again && syncLocalCount() > 0 && confirm('The Google Sheet has no records yet (Life_Ledger_Rows tab is empty, e.g. after a wipe).\n\nNote: the Life_Ledger_Data tab only holds a small marker. Your data is stored one record per row in Life_Ledger_Rows.\n\nUpload this device now and then verify?\n(OK = upload and verify, Cancel = do nothing)')) {
         localStorage.removeItem('losync_hold');             // the user asked for it: resume a paused sync
+        const idle = async ms => { const t0 = Date.now(); while ((SYNC.busy || SYNC.checking || SYNC.wiping) && Date.now() - t0 < ms) await new Promise(r => setTimeout(r, 400)); };
+        syncStatus('⏳ Uploading this device…');
+        await idle(60000);                                  // a sync already running must finish first, otherwise syncCheck returns at once and nothing is uploaded yet
         await syncCheck(true);
+        await idle(60000);                                  // wait for the upload itself
+        try { if (RS.pending(true) > 0) { await syncCheck(true); await idle(60000); } } catch (e) {}   // anything still unsent: one more round
         return syncAudit(true);
       }
       if (again) alert('The Sheet is still empty after uploading.\n\nReason: ' + (SYNC.lastErr || (document.getElementById('syncStatus') || {}).textContent || 'unknown') + '\n\nCheck the Apps Script version (v8) and the Web App URL.');
