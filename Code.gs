@@ -5,7 +5,7 @@
 // v4 adds:  * Wipe now saves a full backup tab (Backup_YYYYMMDD_HHMMSS) BEFORE deleting anything
 //           * Restore from any backup (list + restore actions)
 //           * Import can rebuild data from the View_ tabs if Life_Ledger_Data was cleared
-const TOKEN = 'CHANGE_THIS_TO_YOUR_OWN_SECRET';   // same secret goes in LifeOS Settings
+const TOKEN = 'CHANGE_THIS_TO_YOUR_OWN_SECRET';   // same secret goes in Life_Ledger Settings
 const CHUNK = 40000;                               // cell limit is 50k chars
 const VERSION = 7;                                 // app checks this to detect an outdated deployment
 const DATA_SHEET = 'Life_Ledger_Data';
@@ -310,17 +310,17 @@ function rebuildFromViews_(){
 
 // ================= Encryption: read your data inside the Sheet =================
 // The app encrypts before upload, so the Sheet only holds scrambled text.
-// Menu "LifeOS > Read encrypted data" opens a window; you type your passphrase and it decrypts IN YOUR BROWSER.
+// Menu "Life_Ledger > Read encrypted data" opens a window; you type your passphrase and it decrypts IN YOUR BROWSER.
 // The passphrase and the readable data are never written to the Sheet.
 function onOpen(){
-  SpreadsheetApp.getUi().createMenu('🔐 LifeOS')
+  SpreadsheetApp.getUi().createMenu('🔐 Life_Ledger')
     .addItem('🔓 Read encrypted data', 'showReader')
     .addItem('🧹 Delete readable View_ tabs', 'clearViews')
     .addItem('🗑 Delete readable backups', 'clearPlainBackups')
     .addItem('⏰ Turn on daily auto-backup', 'installDailyBackup')
     .addToUi();
 }
-// Daily safety copy (only when the data changed since the last copy). Menu: LifeOS > Turn on daily auto-backup (asks Google permission once).
+// Daily safety copy (only when the data changed since the last copy). Menu: Life_Ledger > Turn on daily auto-backup (asks Google permission once).
 function dailyBackup(){
   const snap = snapshot_();
   if (!snap.data || snap.records === 0) return;
@@ -340,9 +340,9 @@ function installDailyBackup(){
 function clearViews(){ const n = deleteViewTabs_([]).length; SpreadsheetApp.getUi().alert('Deleted ' + n + ' View_ tab(s).'); }
 function showReader(){
   const html = HtmlService.createHtmlOutput(READER_HTML).setWidth(900).setHeight(620);
-  SpreadsheetApp.getUi().showModalDialog(html, 'LifeOS: read encrypted data');
+  SpreadsheetApp.getUi().showModalDialog(html, 'Life_Ledger: read encrypted data');
 }
-function lifeosGetCipher(){ const d = readData_().data; return d ? JSON.stringify(d) : ''; }   // public on purpose: called by the dialog
+function lifeledgerGetCipher(){ const d = readData_().data; return d ? JSON.stringify(d) : ''; }   // public on purpose: called by the dialog
 
 const READER_HTML = `<!DOCTYPE html><html><head><base target="_top"><meta charset="utf-8"><style>
 body{font:13px Arial,sans-serif;margin:12px;color:#222}input,select,button{font:inherit;padding:6px 8px}#out{margin-top:10px}
@@ -372,7 +372,7 @@ function go(){
       Object.keys(DATA).forEach(function(k){if(Array.isArray(DATA[k])&&DATA[k].length&&typeof DATA[k][0]==='object')sel.add(new Option(k+' ('+DATA[k].length+')',k))});
       show();
     }catch(e){m.textContent='Wrong passphrase or damaged data'}
-  }).lifeosGetCipher();
+  }).lifeledgerGetCipher();
 }
 document.getElementById('p').addEventListener('keydown',function(e){if(e.key==='Enter')go()});
 function show(){
