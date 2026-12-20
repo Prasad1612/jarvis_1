@@ -1,4 +1,4 @@
-// LifeOS Cloud Sync v6 (v5 + a View_Settings tab so settings/layout/pet/categories/MCP are visible and rescue-restorable) — paste into Google Sheet > Extensions > Apps Script
+// LifeOS Cloud Sync v7 (v6 + token guard, reads via POST, fast change check, safer View_ tabs, readable-backup cleanup) — paste into Google Sheet > Extensions > Apps Script
 // IMPORTANT: after pasting, click Deploy > Manage deployments > (pencil) > Version: "New version" > Deploy.
 // Saving the code alone does NOT update the live /exec URL.
 //
@@ -7,7 +7,7 @@
 //           * Import can rebuild data from the View_ tabs if Life_Ledger_Data was cleared
 const TOKEN = 'CHANGE_THIS_TO_YOUR_OWN_SECRET';   // same secret goes in LifeOS Settings
 const CHUNK = 40000;                               // cell limit is 50k chars
-const VERSION = 6;                                 // app checks this to detect an outdated deployment
+const VERSION = 7;                                 // app checks this to detect an outdated deployment
 const DATA_SHEET = 'Life_Ledger_Data';
 const BACKUP_PREFIX = 'Backup_';
 const KEEP_BACKUPS = 10;                           // newest N backups are kept, older ones auto-deleted
@@ -15,25 +15,36 @@ const KEEP_BACKUPS = 10;                           // newest N backups are kept,
 function sh_(n){ const ss = SpreadsheetApp.getActive(); return ss.getSheetByName(n) || ss.insertSheet(n); }
 function out_(o){ o.v = VERSION; return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 
+// Refuse to run with the placeholder token: anyone who knew the URL could otherwise read, overwrite or wipe the data.
+function guard_(){
+  if (TOKEN === 'CHANGE_THIS_TO_YOUR_OWN_SECRET' || String(TOKEN).length < 12)
+    return out_({ok:false, error:'Set your own TOKEN (at least 12 characters) at the top of Code.gs, then Deploy > New version.'});
+  return null;
+}
+
+// Reads. The app now calls these through POST (so the token is not in the URL); GET stays only for old app copies.
+function handleRead_(p){
+  if (p.action === 'backups') return out_({ok:true, backups:listBackups_()});
+  // rebuild data from View_ tabs (used when Life_Ledger_Data is empty / wiped but View_ tabs still hold records)
+  if (p.action === 'views') {
+    const d = rebuildFromViews_();
+    return out_({ok:true, records:countRecords_(d), updatedAt:readTs_(), data:d});
+  }
+  const ts = readTs_();                                   // cheap: reads ONE cell, so polling no longer parses the whole data set
+  if (p.since && Number(p.since) !== 0 && Number(p.since) === ts) return out_({ok:true, unchanged:true, updatedAt:ts});
+  const cur = readData_();
+  const viewTabs = SpreadsheetApp.getActive().getSheets().filter(s => s.getName().indexOf('View_') === 0).length;
+  const o = {ok:true, updatedAt:cur.ts, viewTabs:viewTabs, data:cur.data};
+  if (cur.corrupt) o.corrupt = true;
+  return out_(o);
+}
+
 function doGet(e){
   try {
     const p = (e && e.parameter) || {};
+    const bad = guard_(); if (bad) return bad;
     if (p.token !== TOKEN) return out_({ok:false, error:'bad token'});
-
-    // list backups
-    if (p.action === 'backups') return out_({ok:true, backups:listBackups_()});
-
-    // rebuild data from View_ tabs (used when Life_Ledger_Data is empty / wiped but View_ tabs still hold records)
-    if (p.action === 'views') {
-      const d = rebuildFromViews_();
-      return out_({ok:true, records:countRecords_(d), updatedAt:readData_().ts, data:d});
-    }
-
-    const cur = readData_();
-    const ts = cur.ts;
-    if (p.since && Number(p.since) !== 0 && Number(p.since) === ts) return out_({ok:true, unchanged:true, updatedAt:ts});
-    const viewTabs = SpreadsheetApp.getActive().getSheets().filter(s => s.getName().indexOf('View_') === 0).length;
-    return out_({ok:true, updatedAt:ts, viewTabs:viewTabs, data:cur.data});
+    return handleRead_(p);
   } catch (err) { return out_({ok:false, error:String(err)}); }
 }
 
@@ -41,7 +52,9 @@ function doPost(e){
   let lock;
   try {
     const b = JSON.parse(e.postData.contents);
+    const bad = guard_(); if (bad) return bad;
     if (b.token !== TOKEN) return out_({ok:false, error:'bad token'});
+    if (b.action === 'read' || b.action === 'backups' || b.action === 'views') return handleRead_({action:b.action, since:b.since});   // no lock needed
     if (b.action === 'mcp') return out_(mcpRelay_(b));       // NSE MCP relay: no lock, never touches the Sheet
     lock = LockService.getScriptLock(); lock.waitLock(20000);
 
@@ -72,7 +85,7 @@ function doPost(e){
     if (b.data._enc) deleteViewTabs_([]);            // encrypted: no readable View_ tabs (they would leak the data)
     else mirror_(b.data);
     SpreadsheetApp.flush();
-    return out_({ok:true, updatedAt:ts});
+    return out_({ok:true, updatedAt:ts, plainBackups:(b.data._enc ? plainBackupCount_() : 0)});
   } catch (err) {
     return out_({ok:false, error:String(err)});
   } finally { if (lock) { try { lock.releaseLock(); } catch (x) {} } }
@@ -92,21 +105,28 @@ function mcpRelay_(b){
 }
 
 // ---------- data sheet helpers ----------
+function readTs_(){ return Number(sh_(DATA_SHEET).getRange(1, 2).getValue()) || 0; }
+
 function readData_(){
   const rows = sh_(DATA_SHEET).getDataRange().getValues();
   const ts = Number(rows[0] && rows[0][1]) || 0;
   const json = rows.slice(1).map(r => r[0]).join('');
-  return {ts:ts, data: json ? JSON.parse(json) : null};
+  if (!json) return {ts:ts, data:null};
+  try { return {ts:ts, data:JSON.parse(json)}; }
+  catch (err) { console.error('Life_Ledger_Data is damaged: ' + err); return {ts:ts, data:null, corrupt:true}; }   // app re-uploads its own copy; Backup_ tabs are untouched
 }
 
+// Chunks are written first, leftovers removed, and the timestamp LAST, so a reader never sees a new timestamp with half-written data.
 function fillChunks_(s, data, ts){
   const json = JSON.stringify(data);
   const chunks = [];
   for (let i = 0; i < json.length; i += CHUNK) chunks.push([json.substr(i, CHUNK)]);
-  s.clear();
-  s.getRange(1, 1, chunks.length + 1, 2).setNumberFormat('@');
-  s.getRange(1, 1, 1, 2).setValues([['updatedAt', String(ts)]]);
+  const need = chunks.length + 1, last = s.getLastRow();
+  s.getRange(1, 1, need, 2).setNumberFormat('@');
+  s.getRange(1, 1).setValue('updatedAt');
   s.getRange(2, 1, chunks.length, 1).setValues(chunks);
+  if (last > need) s.getRange(need + 1, 1, last - need, s.getMaxColumns()).clearContent();
+  s.getRange(1, 2).setValue(String(ts));
 }
 function writeData_(data, ts){ fillChunks_(sh_(DATA_SHEET), data, ts); }
 
@@ -147,6 +167,23 @@ function saveBackup_(data, reason){
   const all = listBackups_(), isDaily = b => String(b.reason).indexOf('daily') === 0;
   all.filter(isDaily).slice(7).concat(all.filter(b => !isDaily(b)).slice(KEEP_BACKUPS)).forEach(b => { const x = ss.getSheetByName(b.name); if (x) ss.deleteSheet(x); });
   return name;
+}
+
+// Backups made BEFORE encryption was switched on hold readable data. Count them so the app can warn once.
+function isEncSheet_(s){ return s.getLastRow() < 2 || String(s.getRange(2, 1).getValue()).indexOf('{"_enc"') === 0; }
+function plainBackups_(){ return SpreadsheetApp.getActive().getSheets().filter(s => s.getName().indexOf(BACKUP_PREFIX) === 0 && !isEncSheet_(s)); }
+function plainBackupCount_(){
+  const c = CacheService.getScriptCache(), hit = c.get('plainN');
+  if (hit !== null) return Number(hit);
+  const n = plainBackups_().length; c.put('plainN', String(n), 21600); return n;
+}
+function clearPlainBackups(){
+  const ui = SpreadsheetApp.getUi(), list = plainBackups_();
+  if (!list.length) { ui.alert('No readable (unencrypted) backups found.'); return; }
+  if (ui.alert('Delete ' + list.length + ' readable backup tab(s)?', 'They hold your data as plain text. New backups are encrypted. Also check File > Version history for older readable copies.', ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
+  const ss = SpreadsheetApp.getActive(); list.forEach(s => ss.deleteSheet(s));
+  CacheService.getScriptCache().remove('plainN');
+  ui.alert('Deleted ' + list.length + ' tab(s).');
 }
 
 function restore_(name){
@@ -192,12 +229,25 @@ function settingsRows_(d){
   return rows;
 }
 
+// A string that Sheets would turn into a formula, number, date, time or TRUE/FALSE gets a leading ' so it stays exactly as typed
+// (also stops text like =IMPORTDATA(...) from running as a formula). Real numbers and booleans are written as they are.
+function needsText_(t){
+  return /^[=+\-@'\s]/.test(t) || /^[-+]?[\d.,]+(e[-+]?\d+)?%?$/i.test(t) || /^\d{1,4}[\/.\-]\d{1,2}([\/.\-]\d{1,4})?/.test(t) || /^\d{1,2}:\d{2}/.test(t) || /^(true|false)$/i.test(t);
+}
+function cell_(x){
+  if (x == null) return '';
+  let t = typeof x === 'object' ? JSON.stringify(x) : x;
+  if (typeof t !== 'string') return t;
+  if (t.length > 49000) t = t.substr(0, 49000);
+  return needsText_(t) ? "'" + t : t;
+}
+
 // Human-readable view-only tabs (View_tasks, View_trades ...).
 function mirror_(d){
   const keep = [];
   Object.keys(d).forEach(k => {
     const v = d[k];
-    if (Array.isArray(v) && v.length && typeof v[0] === 'object' && v[0] !== null) keep.push('View_' + k);
+    if (k.charAt(0) !== '_' && Array.isArray(v) && v.length && typeof v[0] === 'object' && v[0] !== null) keep.push('View_' + k);
   });
   const SET = settingsRows_(d);
   if (SET.length) keep.push(SETTINGS_TAB);
@@ -213,12 +263,7 @@ function mirror_(d){
     try {
       const v = d[name.substring(5)];
       const cols = [...new Set(v.flatMap(o => Object.keys(o || {})))];
-      const rows = [cols].concat(v.map(o => cols.map(c => {
-        const x = o ? o[c] : null;
-        if (x == null) return '';
-        const t = typeof x === 'object' ? JSON.stringify(x) : x;
-        return (typeof t === 'string' && t.length > 49000) ? t.substr(0, 49000) : t;
-      })));
+      const rows = [cols].concat(v.map(o => cols.map(c => cell_(o ? o[c] : null))));
       const s = sh_(name); s.clear();
       s.getRange(1, 1, rows.length, cols.length).setValues(rows);
     } catch (err) { console.error('mirror_ ' + name + ': ' + err); }
@@ -271,6 +316,7 @@ function onOpen(){
   SpreadsheetApp.getUi().createMenu('🔐 LifeOS')
     .addItem('🔓 Read encrypted data', 'showReader')
     .addItem('🧹 Delete readable View_ tabs', 'clearViews')
+    .addItem('🗑 Delete readable backups', 'clearPlainBackups')
     .addItem('⏰ Turn on daily auto-backup', 'installDailyBackup')
     .addToUi();
 }
