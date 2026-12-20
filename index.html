@@ -13288,9 +13288,9 @@ async function syncCall(method, payload) {
   if (method === 'GET') {
     r = await fetch(SYNC.url() + '?token=' + encodeURIComponent(SYNC.token()) + '&since=' + (payload.since || 0) + (payload.action ? '&action=' + encodeURIComponent(payload.action) : '') + '&_=' + Date.now(), { cache: 'no-store', signal: AbortSignal.timeout(30000) });   // timeout: a dropped connection must not leave a request hanging and block the next sync
   } else {
-    r = await fetch(SYNC.url(), { method: 'POST', cache: 'no-store', body: JSON.stringify(Object.assign({ token: SYNC.token() }, payload)), signal: AbortSignal.timeout(60000) });
+    r = await fetch(SYNC.url(), { method: 'POST', cache: 'no-store', body: JSON.stringify(Object.assign({ token: SYNC.token() }, payload)), signal: AbortSignal.timeout(150000) });
   }
-  } catch (e) { NET.fail = true; netUI(); throw new Error('No internet connection'); }
+  } catch (e) { if (e && e.name === 'TimeoutError') throw new Error('Google took too long to answer (over 150 s). It will retry; already-saved records are not sent twice.'); NET.fail = true; netUI(); throw new Error('No internet connection'); }
   NET.fail = false; netUI();
   txt = await r.text();
   let j; try { j = JSON.parse(txt); } catch (e) {
@@ -13427,7 +13427,7 @@ async function syncAudit(again) {
         await syncCheck(true);
         return syncAudit(true);
       }
-      if (again) alert('The Sheet is still empty after uploading. Check the status line under the sync buttons for the reason (for example the Apps Script version or the Web App URL).');
+      if (again) alert('The Sheet is still empty after uploading.\n\nReason: ' + (SYNC.lastErr || (document.getElementById('syncStatus') || {}).textContent || 'unknown') + '\n\nCheck the Apps Script version (v8) and the Web App URL.');
       else if (!syncLocalCount()) alert('Neither the Sheet nor this device has data yet.');
       return;
     }
@@ -13909,6 +13909,7 @@ const RS = (() => {
         }
         if (j.unchanged) { S.ep = j.epoch; break; }
         if (S.ep === '') S.ep = j.epoch;
+        if (j.mirrorLater) (res.mirror = res.mirror || new Set(), j.mirrorLater.forEach(c => res.mirror.add(c)));
         if (j.toobig && j.toobig.length) throw new Error('A record is too large for one Sheet row: ' + j.toobig[0].slice(0, 60));
         Object.keys(j.applied || {}).forEach(key => { const r = meta[key]; if (r) S.sig[key] = [r.h, j.applied[key]]; else delete S.sig[key]; res.pushed++; });
         if (j.rows && j.rows.length) { const m = await mergeRemote(j.rows, S); res.pulled += m.pulled; res.both = (res.both || 0) + m.both; needsPush = needsPush || m.needsPush; }
@@ -13956,13 +13957,14 @@ async function syncRun(kind, manual, quiet) {
     const t = new Date().toLocaleTimeString(), n = res.pushed ? ' · ⬆ ' + res.pushed : '', m = res.pulled ? ' · ⬇ ' + res.pulled : '';
     syncStatus(res.pushed || res.pulled ? '✅ Synced ' + t + n + m : '✅ Up to date');
     if (manual && !res.pushed && !res.pulled) showToast('✅ Already up to date');
-    SYNC.fails = 0; NET.off = false;
+    SYNC.fails = 0; NET.off = false; SYNC.lastErr = '';
+    if (res.mirror && res.mirror.size && !ENC.on()) setTimeout(async () => { for (const c of [...res.mirror]) { try { await syncCall('POST', { action: 'mirror', colls: [c] }); } catch (e) { break; } } }, 500);   // readable View_ tabs, one request per list, after the upload
     try { const h = JSON.parse(localStorage.getItem('losync_hist') || '[]'); h.unshift({ t: Date.now(), kind: kind, sent: res.pushed, got: res.pulled, up: res.up || 0, down: res.down || 0, calls: res.calls || 0, both: res.both || 0 }); localStorage.setItem('losync_hist', JSON.stringify(h.slice(0, 40))); } catch (e) {}
     if (wasOff && waiting > 0) showToast('⬆ ' + waiting + ' edit' + (waiting > 1 ? 's' : '') + ' made offline ' + (waiting > 1 ? 'are' : 'is') + ' now in your Google Sheet');
     if (res.both) showToast('🔀 ' + res.both + ' item' + (res.both > 1 ? 's were' : ' was') + ' changed on two devices: kept the newer edit (habit ticks were combined)');
     ok = true;
   } catch (err) {
-    SYNC.fails = (SYNC.fails || 0) + 1; const back = [15, 30, 60, 120][Math.min(SYNC.fails - 1, 3)] * 1000;   // retry slower and slower, never hammering
+    SYNC.lastErr = err.message; SYNC.fails = (SYNC.fails || 0) + 1; const back = [15, 30, 60, 120][Math.min(SYNC.fails - 1, 3)] * 1000;   // retry slower and slower, never hammering
     if (err.message === 'No internet connection') { NET.off = true; syncStatus('📴 Offline: ' + waiting + ' edit' + (waiting === 1 ? '' : 's') + ' saved on this device, will upload when online'); clearTimeout(SYNC.retry); SYNC.retry = setTimeout(syncPush, back); }
     else if (/no data in request|old \(it uploads|Unknown action/i.test(err.message)) {
       const tail = (SYNC.url() || '').replace(/\/exec.*$/, '').slice(-8);

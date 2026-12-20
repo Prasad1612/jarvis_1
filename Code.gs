@@ -68,6 +68,7 @@ function doPost(e){
 
     if (b.action === 'rows') { const r = rowsSync_(b); SpreadsheetApp.flush(); return out_(r); }   // push changed records + pull others' changes
     if (b.action === 'legacy_done') return out_(legacyDone_());
+    if (b.action === 'mirror') { const rs = rowsSheet_(); mirrorRows_((Array.isArray(b.colls) ? b.colls : []).slice(0, 3).map(String), readRows_(rs)); return out_({ok:true}); }   // readable View_ tabs for the listed collections
 
     // ---- WIPE: back up everything first, then reset the spreadsheet ----
     if (b.action === 'wipe') {
@@ -174,16 +175,19 @@ function legacyPending_(){
 function rowsSync_(b){
   const s = rowsSheet_(), m = rowMeta_(s), ce = String(b.epoch || ''), hasChanges = Array.isArray(b.changes) && b.changes.length > 0;
   if (!hasChanges && ce && ce === m.epoch && Number(b.since) === m.rev) return {ok:true, unchanged:true, rev:m.rev, epoch:m.epoch};
+  let later = null;
   const vals = readRows_(s);
   if (ce && ce !== m.epoch) return {ok:true, epochChanged:true, rev:m.rev, epoch:m.epoch, rows:liveRows_(vals)};   // wiped / restored: client must resync fully
   const core = rowsCore_(vals, m.rev, b);
   if (core.dirty.length || vals.length > core.origLen) {
     rowsWrite_(s, vals, core);
     setMeta_(s, core.rev, m.epoch);                                   // the revision is written LAST
-    try { mirrorRows_(core.colls, vals); } catch (err) { console.error('mirror: ' + err); }
+    if (core.dirty.length + (vals.length - core.origLen) <= 150) { try { mirrorRows_(core.colls, vals); } catch (err) { console.error('mirror: ' + err); } }   // small change: refresh the readable tabs now
+    else later = core.colls;                                                                                                                       // bulk: the app asks for the tabs afterwards, one by one (keeps this request fast)
   }
   const o = {ok:true, rev:core.rev, epoch:m.epoch, applied:core.applied, conflicts:core.conflicts, rows:core.rows};
   if (core.toobig.length) o.toobig = core.toobig;
+  if (later) o.mirrorLater = later;
   if ((ce === '' || Number(b.since) === 0) && legacyPending_()) o.legacy = true;     // the old data tab has not been imported yet: the app imports it once
   return o;
 }
