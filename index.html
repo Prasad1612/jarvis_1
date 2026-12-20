@@ -13696,7 +13696,14 @@ const RS = (() => {
   const XA = { aiChats: 'll_ai_conv', aiMemory: 'll_ai_mem', aiSkills: 'll_ai_skills', mcpServers: 'll_mcp_srv' };
   const XO = ['aiSettings', 'uiPrefs'];
   const NODEL = new Set(['actlog']);                       // the activity log is trimmed to 150 locally: trimming is never a delete
-  const BATCH = 350000;                                    // characters per request
+  const BATCH = 1200000;                                   // characters per request (bulk: a few big requests instead of many small ones)
+  const BULK = 60;                                         // more changed records than this = bulk mode (big batches, parallel packing, progress shown)
+  /* the page you are on goes first: its records are sent first, and opening a page pulls fresh data for it */
+  const PAGE = { daily: ['tasks'], habits: ['habits'], learning: ['learnings'], trading: ['strategies', 'tradeStyles'], journal: ['trades'], psychology: ['reminders'], money: ['money'], diary: ['diary'],
+    goals: ['goals'], marketplan: ['marketPlans'], strengths: ['strengths'], stickynotes: ['stickynotes'], watchlist: ['watchlist'], knowledge: ['mktKnowledge', 'mktDetails'], styles: ['tradeStyles'],
+    checklists: ['checklists'], motivation: ['motivationQuotes'], log: ['actlog'] };
+  let lastPull = 0;
+  const hot = () => { const a = document.querySelector('.page.active'); return new Set(PAGE[a ? a.id.replace('page-', '') : ''] || []); };
   function h53(str) { let h1 = 0xdeadbeef, h2 = 0x41c6ce57; for (let i = 0; i < str.length; i++) { const ch = str.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677); }
     h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909); h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
     return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36); }
@@ -13821,7 +13828,7 @@ const RS = (() => {
 
   async function sync(opts) {
     opts = opts || {};
-    const S = load(), res = { pushed: 0, pulled: 0, wiped: false, replaced: false };
+    const S = load(), res = { pushed: 0, pulled: 0, wiped: false, replaced: false }; lastPull = Date.now();
     let force = (localStorage.getItem(ENCS) || '') !== (ENC.on() ? '1' : '0') && Object.keys(S.sig).length > 0;   // encryption switched: send everything again in the new form
     let migrated = false;
     for (let round = 0; round < 6; round++) {
@@ -13835,13 +13842,20 @@ const RS = (() => {
       // build batches
       const batches = []; let cur = [], size = 0;
       const push = ch => { const n = (ch.p || '').length + 80; if (cur.length && size + n > BATCH) { batches.push(cur); cur = []; size = 0; } cur.push(ch); size += n; };
-      const meta = {};
-      for (const it of items) { const p = await pack(it.r.rec); meta[it.r.key] = it.r; push({ c: it.r.c, id: it.r.id, u: it.r.u || new Date().toISOString(), br: it.br, p: p }); }
+      const meta = {}, bulk = items.length + dels.length > BULK, H = hot();
+      items.sort((a, b) => (H.has(b.r.c) ? 1 : 0) - (H.has(a.r.c) ? 1 : 0));          // current page first
+      if (bulk) syncStatus('⏳ Preparing ' + (items.length + dels.length) + ' records…');
+      for (let i = 0; i < items.length; i += 40) {                                       // pack (and encrypt) 40 at a time in parallel
+        const part = items.slice(i, i + 40), packed = await Promise.all(part.map(it => pack(it.r.rec)));
+        part.forEach((it, k) => { meta[it.r.key] = it.r; push({ c: it.r.c, id: it.r.id, u: it.r.u || new Date().toISOString(), br: it.br, p: packed[k] }); });
+      }
       dels.forEach(key => { const i = key.indexOf('|'); push({ c: key.slice(0, i), id: key.slice(i + 1), del: 1, u: new Date().toISOString(), br: (S.sig[key] || [0, 0])[1] }); });
       if (cur.length || !batches.length) batches.push(cur);
       let needsPush = false, firstResp = null;
+      let sentN = 0; const totalN = items.length + dels.length;
       for (const batch of batches) {
-        const j = await syncCall('POST', { action: 'rows', since: S.rev, epoch: S.ep, changes: batch });
+        if (totalN > BULK && batch.length) syncStatus('⏳ Uploading ' + sentN + ' / ' + totalN + ' records…');
+        const j = await syncCall('POST', { action: 'rows', since: S.rev, epoch: S.ep, changes: batch }); sentN += batch.length;
         if ((j.v || 0) < 8) throw new Error('Apps Script is an old version. Paste the new Code.gs (v8) and Deploy > Manage deployments > Edit > New version.');
         firstResp = firstResp || j;
         if (j.epochChanged) {
@@ -13874,9 +13888,13 @@ const RS = (() => {
   }
   async function anyLocalChange(S) { const loc = localRecords(); for (const r of loc.values()) { const s = S.sig[r.key]; if (!s || s[0] !== r.h) return true; } return Object.keys(S.sig).some(k => !loc.has(k) && !NODEL.has(k.slice(0, k.indexOf('|')))); }
 
-  return { sync, load, save, adopt, rowsFull, rowsToData, fullRead, localRecords, h53 };
+  function pageOpen(name) {                                  // opening a page: pull what other devices changed (at most every 8 s, never while a sync runs)
+    try { if (SYNC.on() && !SYNC.busy && !SYNC.hold() && !SYNC.wiping && netOnline() && Date.now() - lastPull > 8000) syncCheck(false, true); } catch (e) {}
+  }
+  return { pageOpen, sync, load, save, adopt, rowsFull, rowsToData, fullRead, localRecords, h53 };
 })();
 window.RS = RS;
+(() => { const _st = window.switchTab; if (typeof _st === 'function') window.switchTab = function (n) { const r = _st.apply(this, arguments); try { RS.pageOpen(n); } catch (e) {} return r; }; })();
 
 /* shared wrapper: status text, retry, live refresh */
 async function syncRun(kind, manual, quiet) {
