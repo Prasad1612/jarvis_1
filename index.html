@@ -21798,9 +21798,13 @@ window.mdEnhance=function(host,X){
       let remote = null;
       if (typeof SYNC !== 'undefined' && SYNC.on()) {
         try {
-          L.push('☁️ Uploading to Google Sheet…'); await syncPush();
+          L.push('☁️ Uploading to Google Sheet…');
+          localStorage.removeItem('losync_hold');                                  // you asked to verify: a paused sync resumes
+          let upOk = await syncPush(); if (!upOk && SYNC.busy) { await new Promise(r => setTimeout(r, 2500)); upOk = await syncPush(); }
+          const why = SYNC.lastErr || ((document.getElementById('syncStatus') || {}).textContent || '');
+          if (!upOk && why) L.push('⚠️ Upload did not complete: ' + why);
           const j = await syncCall('GET', { since: 0 }); remote = j.data;
-          if (!remote || remote._wiped) no('Sheet is empty after upload — check the Web App URL / deployment version');
+          if (!remote || remote._wiped || (remote._migrated && !syncCountIn(remote))) no('Sheet is empty after upload' + (why ? ' — ' + why : ' — check the Web App URL / deployment version (Apps Script must be v8)'));
           else {
             const lc = syncCollect(); let diff = 0;
             SYNC_ARR.filter(k => k !== 'actlog').forEach(k => { const a = (lc[k] || []).length, b = Array.isArray(remote[k]) ? remote[k].length : -1; if (a !== b) { diff++; no(`Sheet has ${b < 0 ? 'no' : b} ${k}, this device has ${a}`); } });
