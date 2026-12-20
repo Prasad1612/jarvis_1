@@ -13422,7 +13422,7 @@ async function syncAudit(again) {
     const j = await syncCall('GET', { since: 0 }), r = j && j.data;
     if (!r || r._wiped || (r._migrated && !syncCountIn(r))) {
       syncStatus('✅ Ready');
-      if (!again && syncLocalCount() > 0 && confirm('The Google Sheet has no data yet.\n\nUpload this device now and then verify?\n(OK = upload and verify, Cancel = do nothing)')) {
+      if (!again && syncLocalCount() > 0 && confirm('The Google Sheet has no records yet (Life_Ledger_Rows tab is empty, e.g. after a wipe).\n\nNote: the Life_Ledger_Data tab only holds a small marker. Your data is stored one record per row in Life_Ledger_Rows.\n\nUpload this device now and then verify?\n(OK = upload and verify, Cancel = do nothing)')) {
         localStorage.removeItem('losync_hold');             // the user asked for it: resume a paused sync
         await syncCheck(true);
         return syncAudit(true);
