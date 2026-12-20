@@ -3,6 +3,7 @@
 // IMPORTANT: after pasting, click Deploy > Manage deployments > (pencil) > Version: "New version" > Deploy.
 // Saving the code alone does NOT update the live /exec URL.
 //
+// v8.1:    Life_Ledger_Data again shows a readable full copy of your data (read-only, refreshed after syncs). The live data stays in Life_Ledger_Rows.
 // v8 adds:  * New tab Life_Ledger_Rows (one row per record). The app sends ONLY changed records and receives ONLY records changed by other devices.
 //           * Conflict check per record (no more "last full upload wins"), deletes travel as small markers.
 //           * Each record is encrypted on its own when encryption is ON (the Sheet still cannot read it).
@@ -209,7 +210,8 @@ function writeViewTab_(name, recs){
 }
 function mirrorRows_(colls, vals){
   const live = liveRows_(vals);
-  if (live.some(r => r.p.indexOf('{"_enc"') === 0)) { deleteViewTabs_([]); return; }    // encrypted: no readable tabs
+  if (live.some(r => r.p.indexOf('{"_enc"') === 0)) { deleteViewTabs_([]); try { writeData_({_version:2, _migrated:true}, Date.now()); } catch (e) {} return; }    // encrypted: no readable tabs, no readable copy
+  try { mirrorData_(live, false); } catch (err) { console.error('data copy: ' + err); }     // readable full copy in Life_Ledger_Data (never blocks a sync)
   const ss = SpreadsheetApp.getActive();
   let settings = false;
   colls.forEach(c => {
@@ -226,6 +228,34 @@ function mirrorRows_(colls, vals){
     if (!SET.length) { if (ex) { sh_(DATA_SHEET); ss.deleteSheet(ex); } }
     else { const s = sh_(SETTINGS_TAB); s.clear(); s.getRange(1, 1, SET.length + 1, 3).setNumberFormat('@'); s.getRange(1, 1, SET.length + 1, 3).setValues([['key', 'part', 'value (JSON)']].concat(SET)); }
   }
+}
+
+// ---------- readable full copy in Life_Ledger_Data (like the old LifeOS sheet) ----------
+// READ-ONLY COPY for you to look at. The app never reads it: the record rows (Life_Ledger_Rows) are the live data.
+// It carries _migrated:true so the app never mistakes it for an old, un-imported data tab.
+// Rewritten at most every 15 s (a big write on every edit would slow syncing); menu "Refresh Life_Ledger_Data copy" forces it.
+function mirrorData_(live, force){
+  const cache = CacheService.getScriptCache();
+  if (!force && cache.get('datacopy')) return;
+  const d = {_version:2, _migrated:true, _mirror:true, _synced:new Date().toISOString()};
+  live.forEach(r => {
+    try {
+      const v = JSON.parse(r.p);
+      if (r.c === '_o') d[r.id] = v;
+      else if (r.c === '_g') d[r.id] = v && v.v;
+      else if (r.c === 'stickynotes') (d.lifeos_stickynotes = d.lifeos_stickynotes || []).push(v);
+      else (d[r.c] = d[r.c] || []).push(v);
+    } catch (e) {}
+  });
+  writeData_(d, Date.now());
+  cache.put('datacopy', '1', 15);
+}
+function refreshDataCopy(){
+  const live = liveRows_(readRows_(rowsSheet_()));
+  if (!live.length) { SpreadsheetApp.getUi().alert('Life_Ledger_Rows has no records yet.'); return; }
+  if (live.some(r => r.p.indexOf('{"_enc"') === 0)) { SpreadsheetApp.getUi().alert('Encryption is ON: no readable copy is made.'); return; }
+  mirrorData_(live, true);
+  SpreadsheetApp.getUi().alert('Life_Ledger_Data now holds a readable copy (' + live.length + ' records).');
 }
 
 // ---------- NSE MCP relay (a browser cannot call NSE directly) ----------
@@ -471,6 +501,7 @@ function rebuildFromViews_(){
 // The passphrase and the readable data are never written to the Sheet.
 function onOpen(){
   SpreadsheetApp.getUi().createMenu('🔐 Life_Ledger')
+    .addItem('🔄 Refresh Life_Ledger_Data copy', 'refreshDataCopy')
     .addItem('🔓 Read encrypted data', 'showReader')
     .addItem('🧹 Delete readable View_ tabs', 'clearViews')
     .addItem('🗑 Delete readable backups', 'clearPlainBackups')
