@@ -8140,7 +8140,12 @@ function bkMergeArray(key, incoming) {
       map.set(it.id, Object.assign({}, ex, it, { completions: Object.assign({}, ex.completions || {}, it.completions || {}) }));
     } else map.set(it.id, it);
   });
-  return [...map.values()];
+  let out = [...map.values()];
+  if (SYNC_ARR.includes(key) && !LL_NODUP.has(key)) {          // a backup must not add a second copy of something already here under another id
+    if (key === 'tasks') out = llDedupeInstances(out);
+    out = llDropClones(out, cur, incoming, key === 'tasks');
+  }
+  return out;
 }
 function importBackup(e) {
   const file = e.target.files[0];
@@ -8316,12 +8321,54 @@ function addYears(dateStr, n) {
 // isRepeatDate and syncRepeatTasks handle all repeat logic below
 
 // Called on app load + on tab switch: create ALL missing repeat instances from start up to today
+/* ═══ DUPLICATE GUARD (Sheet sync + JSON import) ═══
+   1) A repeating task makes ONE copy per day. Each device used to create its own copy with a random id, so after a sync or an import the same day showed twice.
+      Copies now get a fixed id (template + date) and any extra copy of the same template + day is removed (a ticked one is kept).
+   2) Items that two sides created separately (different ids, identical content) are kept only as many times as the busier side had them,
+      so two real identical entries (two coffees) survive, but a clone made by a sync or an import does not. */
+const LL_NODUP = new Set(['actlog', 'reminders', 'motivationQuotes', 'habits']);
+function llStable(v) { return JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).sort().reduce((o, y) => (o[y] = x[y], o), {}) : x); }
+function llContentKey(x) { const c = Object.assign({}, x); ['id', 'createdAt', 'updatedAt', 'created', '_m', 'rot', 'w', 'h'].forEach(k => delete c[k]); return llStable(c); }
+function llDedupeInstances(arr) {
+  const seen = new Map(), out = []; let n = 0;
+  (arr || []).forEach(t => {
+    if (!t || !t.repeatInstanceOf) { out.push(t); return; }
+    const k = t.repeatInstanceOf + '|' + t.date, i = seen.get(k);
+    if (i === undefined) { seen.set(k, out.length); out.push(t); return; }
+    n++; if (t.done && !out[i].done) out[i] = t;              // keep the ticked copy
+  });
+  out._removed = n; return out;
+}
+function llDropClones(merged, a, b, skipInstances) {
+  const cnt = arr => { const m = new Map(); (arr || []).forEach(x => { if (x && typeof x === 'object') { const k = llContentKey(x); m.set(k, (m.get(k) || 0) + 1); } }); return m; };
+  const ca = cnt(a), cb = cnt(b), ida = new Set((a || []).map(x => x && x.id)), idb = new Set((b || []).map(x => x && x.id)), groups = new Map();
+  (merged || []).forEach((x, i) => { if (!x || typeof x !== 'object' || (skipInstances && x.repeatInstanceOf)) return; const k = llContentKey(x); (groups.get(k) || groups.set(k, []).get(k)).push(i); });
+  const drop = new Set();
+  groups.forEach((idx, k) => {
+    const allowed = Math.max(ca.get(k) || 0, cb.get(k) || 0); if (idx.length <= allowed) return;
+    idx.slice().sort((i, j) => ((ida.has(merged[j].id) && idb.has(merged[j].id)) - (ida.has(merged[i].id) && idb.has(merged[i].id))) || String(merged[i].createdAt || merged[i].id).localeCompare(String(merged[j].createdAt || merged[j].id)))
+      .slice(allowed).forEach(i => drop.add(i));
+  });
+  const out = (merged || []).filter((x, i) => !drop.has(i)); out._removed = drop.size; return out;
+}
+function llDedupeMerged(out, a, b) {          // a, b = the two sides (each a data object); fixes `out` in place, returns how many were removed
+  let n = 0;
+  Object.keys(out).forEach(k => {
+    if (k.charAt(0) === '_' || LL_NODUP.has(k) || !Array.isArray(out[k]) || !(a && Array.isArray(a[k])) && !(b && Array.isArray(b[k]))) return;
+    if (!SYNC_ARR.includes(k)) return;
+    let l = out[k];
+    if (k === 'tasks') { l = llDedupeInstances(l); n += l._removed; }
+    l = llDropClones(l, a && a[k], b && b[k], k === 'tasks'); n += l._removed; out[k] = l;
+  });
+  return n;
+}
 function syncRepeatTasks() {
   const today = new Date().toISOString().slice(0,10);
   // Safety: never backfill more than 365 days ago
   const earliest = (() => { const d = new Date(); d.setDate(d.getDate()-365); return d.toISOString().slice(0,10); })();
-  const tasks = DB.get('tasks');
+  let tasks = DB.get('tasks');
   let changed = false;
+  { const d = llDedupeInstances(tasks); if (d._removed) { tasks = d; changed = true; try { showToast('🧹 Removed ' + d._removed + ' duplicate repeat task(s)'); } catch (e) {} } }
 
   const templates = tasks.filter(t => t.repeat && t.repeat !== 'none' && !t.repeatInstanceOf);
 
@@ -8333,7 +8380,7 @@ function syncRepeatTasks() {
         const exists = tasks.find(t => t.repeatInstanceOf === tmpl.id && t.date === cursor);
         if (!exists) {
           tasks.push({
-            id: DB.id(),
+            id: 'rp_' + tmpl.id + '_' + cursor,      // fixed id: two devices make the SAME copy, so a sync merges them instead of doubling
             title: tmpl.title,
             desc: tmpl.desc || '',
             type: tmpl.type,
@@ -20475,6 +20522,7 @@ const iv=setInterval(()=>{if(document.getElementById('anSubnav')){clearInterval(
       (out.actlog||[]).forEach(e=>{if(e&&e.action==='deleted'&&e.key&&e.refId)tb.push({k:e.key,id:e.refId,ts:e.ts});});
       tb.forEach(t=>{const a=out[t.k];if(!Array.isArray(a))return;const i=a.findIndex(x=>x&&x.id===t.id);if(i>=0&&stampOf(a[i])<=t.ts)a.splice(i,1);});
     }catch(e){}
+    try{ const n=llDedupeMerged(out, remote, _collect()); if(n>0)console.info('sync: removed '+n+' duplicate(s)'); }catch(e){console.warn('dedupe',e);}
     return out;
   };
   /* reads go through POST (token no longer travels in the URL); falls back to GET for an old Code.gs; warns once about readable old backups */
